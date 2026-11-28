@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { gzipSync } from 'node:zlib';
+import { BlobReader, Uint8ArrayWriter, ZipReader } from '@zip.js/zip.js/lib/zip-core-native.js';
+import {
+  crc32, decodePart, decodeUtf8, encodePart, encodeUtf8, GZIP_LIMIT, HEADER_SIZE, JSON_LIMIT,
+  PART_SIZE, prepareTransfer, Receiver, validateProject
+} from '../src/protocol.js';
+import { collectProject } from '../src/source.js';
+import { createMatrix, drawMatrix } from '../src/qr-encoder.js';
+import { decodeImage } from '../src/qr-decoder.js';
+import { createZip, saveProject } from '../src/export.js';
+import { parseRanges } from '../src/ranges.js';
+
+function file(path, data, type = '') {
+  return Object.assign(new Blob([data], { type }), { webkitRelativePath: `proyek/${path}` });
+}
+
+test('filter .gitignore bertingkat mengikuti hasil Git, termasuk induk yang dimasukkan kembali', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'qrin-git-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', root]);
+  const fixtures = {
+    '.gitignore': '\ufeff*.log\r\nblocked/\r\npkg/open/\r\nsecret.txt\r\n/root.txt\r\n\\#catatan\r\nspasi\\ \r\n??.tmp\r\n',
+    'root.txt': '',
+    '#catatan': '',
+    'spasi ': '',
+    'é.tmp': '',
+    '漢.tmp': '',
+    'blocked/.gitignore': '!wanted.txt\n',
+    'blocked/wanted.txt': '',
+    'pkg/.gitignore': '!open/\n!secret.txt\n/cache/\n*.snap\n!keep.log\n',
+    'pkg/open/file.txt': '',
+    'pkg/open/bad.log': '',
+    'pkg/keep.log': '',
+    'pkg/root.txt': '',
+    'pkg/sub/keep.log': '',
+    'pkg/sub/secret.txt': '',
+    'pkg/cache/nested.txt': '',
+    'pkg/sub/cache/nested.txt': '',
+    'pkg/sub/file.snap': '',
+    'lib[1]/.gitignore': 'tmp/\n!ok.log\n',
+    'lib[1]/child/tmp/file.txt': '',
+    'lib[1]/child/ok.log': '',
+    'lib1/child/tmp/file.txt': '',
+    'lib1/child/ok.log': '',
+    'BESAR.LOG': '',
+  };
+  for (const [path, contents] of Object.entries(fixtures)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), contents);
+  }
+  execFileSync('git', ['-C', root, 'add', '-f', 'root.txt']);
+  const ignored = execFileSync('git', [
+    '-C', root, '-c', 'core.excludesFile=/dev/null', '-c', 'core.ignoreCase=false',
+    'check-ignore', '--no-index', '-z', '--stdin',
+  ], { input: `${Object.keys(fixtures).join('\0')}\0`, encoding: 'utf8' }).split('\0');
+  const { project, skipped } = await collectProject([
+    ...Object.entries(fixtures).map(([path, contents]) => file(path, contents)),
+    file('.git/config', 'excluded'), file('worktree/.git', 'excluded'), file('raw.bin', Uint8Array.of(0, 255)),
+    file('invalid.txt', Uint8Array.of(0xc3, 0x28)), file('link.txt', '', 'inode/symlink'),
+  ]);
+  assert.deepEqual(project.files.map(({ path }) => path), Object.keys(fixtures).filter((path) => !ignored.includes(path)).sort());
+  assert.deepEqual(skipped, { git: 2, ignored: ignored.length - 1, binary: 2, symlink: 1 });
+});
+
+test('checksum standar, urutan acak, duplikat, bagian rusak dan transfer berbeda', async () => {
+  const text = Array.from({ length: 150 }, (_, index) => createHash('sha256').update(String(index)).digest('hex')).join('\r\n');
+  const project = { root: 'proyek', files: [
+    { path: 'src/☕️.txt ', text: '\ufeffBaris pertama\r\n' + text },
+    { path: 'kosong.txt', text: '' }
+  ] };
+  const transfer = await prepareTransfer(project);
+  const parts = Array.from({ length: transfer.total }, (_, index) => encodePart(transfer, index));
+  assert.ok(parts.length >= 6);
+  assert.equal(crc32(encodeUtf8('123456789')), 0xcbf43926);
+  assert.equal(decodePart(parts[0]).payload.length, PART_SIZE);
+  const receiver = new Receiver();
+  assert.equal(receiver.add(parts[3]), 'added');
+  assert.equal(receiver.add(parts[3]), 'duplicate');
+  assert.equal(receiver.missingRanges(), `1-3, 5-${parts.length}`);
+
+  const other = await prepareTransfer({ ...project, root: 'berbeda' });
+  assert.equal(receiver.add(encodePart(other, 0)), 'other');
+  const damaged = parts[0].slice();
+  damaged[HEADER_SIZE] ^= 1;
+  assert.equal(receiver.add(damaged), 'invalid');
+  assert.equal(receiver.add(parts[0].slice(0, -1)), 'invalid');
+  assert.equal(receiver.count, 1);
+
+  const conflict = parts[3].slice();
+  conflict[HEADER_SIZE] ^= 1;
+  new DataView(conflict.buffer).setUint32(48, crc32(conflict.subarray(0, 48), conflict.subarray(HEADER_SIZE)));
+  assert.equal(receiver.add(conflict), 'conflict');
+  assert.equal(receiver.count, 0);
+  for (const part of parts.toReversed()) receiver.add(part);
+  assert.equal(receiver.missingRanges(), '');
+  assert.deepEqual(await receiver.restore(), project);
+
+  const zip = new ZipReader(new BlobReader(await createZip(project)), { useWebWorkers: false });
+  const entries = new Map((await zip.getEntries()).map((entry) => [entry.filename, entry]));
+  for (const { path, text: original } of project.files) {
+    const entry = entries.get(`proyek/${path}`);
+    assert.ok(entry);
+    const bytes = await entry.getData(new Uint8ArrayWriter());
+    assert.deepEqual(bytes, encodeUtf8(original));
+  }
+  assert.equal(decodeUtf8(encodeUtf8(project.files[0].text)), project.files[0].text);
+  await zip.close();
+});
+
+function encodedTransfer(gzip, digest = createHash('sha256').update(gzip).digest()) {
+  const transfer = { gzip, total: Math.ceil(gzip.length / PART_SIZE), digest };
+  const receiver = new Receiver();
+  for (let index = 0; index < transfer.total; index++) {
+    receiver.add(encodePart(transfer, index));
+  }
+  return receiver;
+}
+
+test('batas transfer dan hasil dekompresi, SHA-256, serta validasi path', async () => {
+  const invalidPaths = ['../file', './file', '/file', 'file//a', 'C:/file', 'a\\b', '.git/config', 'a\0b'];
+  for (const path of invalidPaths) {
+    assert.throws(() => validateProject({ root: 'proyek', files: [{ path, text: '' }] }));
+  }
+  for (const paths of [['a', 'a/b'], ['a/b', 'a'], ['a', 'a']]) {
+    assert.throws(() => validateProject({ root: 'proyek', files: paths.map((path) => ({ path, text: '' })) }));
+  }
+  const receiver = encodedTransfer(gzipSync('data'), new Uint8Array(32));
+  await assert.rejects(receiver.restore(), /SHA-256/);
+  await assert.rejects(encodedTransfer(gzipSync(Buffer.alloc(JSON_LIMIT + 1))).restore(), /16 MiB/);
+  await assert.rejects(prepareTransfer({ root: 'proyek', files: [{ path: 'besar', text: 'a'.repeat(JSON_LIMIT) }] }), /16 MiB/);
+  const oversizedHeader = encodePart({ gzip: new Uint8Array(GZIP_LIMIT + 1), total: 8193, digest: new Uint8Array(32) }, 0);
+  assert.equal(decodePart(oversizedHeader), null);
+});
+
+test('QR byte mode mempertahankan semua nilai byte melalui gambar', () => {
+  const bytes = Uint8Array.from({ length: HEADER_SIZE + PART_SIZE }, (_, index) => (index * 31) & 255);
+  const canvas = {
+    getContext() {
+      const canvas = this;
+      let shade;
+      return {
+        set fillStyle(color) { shade = color === '#fff' ? 255 : 0; },
+        fillRect(x, y, width, height) {
+          canvas.data ??= new Uint8ClampedArray(canvas.width * canvas.height * 4);
+          for (let row = y; row < y + height; row++) {
+            const start = (row * canvas.width + x) * 4;
+            canvas.data.fill(shade, start, start + width * 4);
+          }
+        }
+      };
+    }
+  };
+  drawMatrix(canvas, createMatrix(bytes), 5);
+  assert.deepEqual(decodeImage(canvas), bytes);
+});
+
+test('rentang penggunaan ulang dinormalisasi dan divalidasi', () => {
+  assert.deepEqual(parseRanges('3, 1-4, 8 10', 10), [0, 1, 2, 3, 7, 9]);
+  for (const value of ['0', '1-20', '4-3', 'a', '1-']) assert.throws(() => parseRanges(value, 10));
+});
+
+test('ekspor folder memakai path apa adanya dan menolak root yang sudah ada', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'qrin-save-'));
+  const createHandle = (fullPath) => ({
+    name: fullPath.split('/').at(-1),
+    async getDirectoryHandle(name, { create } = {}) {
+      const path = join(fullPath, name);
+      if (create) await mkdir(path);
+      else {
+        try {
+          if (!(await stat(path)).isDirectory()) throw new DOMException('', 'TypeMismatchError');
+        }
+        catch (error) {
+          if (error.code === 'ENOENT') throw new DOMException('', 'NotFoundError');
+          throw error;
+        }
+      }
+      return createHandle(path);
+    },
+    async getFileHandle(name, { create } = {}) {
+      if (!create) throw new DOMException('', 'NotFoundError');
+      return {
+        async createWritable() {
+          return { write: (bytes) => writeFile(join(fullPath, name), bytes), close: async () => {} };
+        }
+      };
+    }
+  });
+  try {
+    const project = { root: 'proyek', files: [{ path: 'src/a.txt', text: '\ufeffisi\r\n' }] };
+    await saveProject(project, createHandle(root));
+    assert.deepEqual(new Uint8Array(await readFile(join(root, 'proyek/src/a.txt'))), encodeUtf8(project.files[0].text));
+    const existingDestination = { getDirectoryHandle: async () => ({}) };
+    await assert.rejects(saveProject(project, existingDestination), /Sudah ada/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
