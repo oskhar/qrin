@@ -1,22 +1,17 @@
-# QRin
+# QRin Lab
 
-QRin memindahkan proyek teks lewat layar dan kamera. Pengirim dapat tetap offline. Perangkat penerima memakai Tailscale untuk membuka halaman HTTPS, lalu memindai langsung dari layar pengirim.
+QRin Lab adalah eksperimen browser untuk mengamati bagaimana kamera membaca QR yang berganti dari satu bingkai ke bingkai berikutnya. Ubah laju tayang, mulai pemindaian di tengah putaran, dan lihat bagian mana yang perlu ditampilkan ulang.
 
-## Kirim proyek
+## Coba di browser
 
-1. Buka [kr.html](kr.html) langsung di browser desktop, misalnya Chrome atau Edge. File HTML ini sudah berisi seluruh dependensinya.
-2. Klik **Pilih folder proyek**, lalu pilih direktori yang ingin dijadikan root. QRin menyiapkan file teks UTF-8 yang lolos aturan `.gitignore` dan menampilkan jumlah file, ukuran data, serta perkiraan durasi satu putaran.
-3. Setelah perangkat penerima siap, klik **Mulai tayang**. QR berpindah otomatis dan mengulang dari awal setelah mencapai bagian terakhir.
+1. Buka [kr.html](kr.html) di browser desktop. Pilih folder kecil berisi beberapa file teks sebagai bahan uji.
+2. Buka [tr.html](tr.html) pada perangkat berkamera lewat HTTPS atau localhost. Klik **Mulai pindai** dan izinkan akses kamera.
+3. Klik **Mulai tayang** pada perangkat pertama dan arahkan kamera ke layarnya. Bandingkan hasil ketika laju tayang diubah.
+4. Perhatikan daftar nomor yang belum terbaca. Coba masukkan beberapa nomor tersebut ke kolom tayang ulang dan lihat progres pemindaian.
 
-## Terima proyek
+## Pengembangan
 
-1. Di perangkat yang terhubung ke tailnet dan punya akses ke host, buka [QRin Penerima](https://archlinux.tailb95911.ts.net/qrin).
-2. Klik **Mulai pindai**, izinkan kamera, lalu arahkan ke layar pengirim. Jika banyak bagian terlewat, turunkan kecepatan di pengirim atau salin daftar bagian yang kurang ke kolom **Tayang ulang bagian tertentu**.
-3. Setelah transfer selesai, klik **Unduh ZIP** dan ekstrak arsipnya. Jika browser mendukung penulisan langsung, pilihan **Simpan ke folder** juga muncul. Cukup jeda untuk menghentikan kamera sementara dan mempertahankan progres di tab.
-
-## Pengembangan dan deployment
-
-Jalankan dari direktori QRin dengan Node.js 20 atau lebih baru dan Git.
+Jalankan dengan Node.js 20 atau lebih baru dan Git.
 
 ```sh
 npm ci
@@ -24,11 +19,4 @@ npm test
 npm run build
 ```
 
-Build memperbarui `kr.html` dan `tr.html` dari direktori `src/`. Protokol, batas data, dan cakupan file dijelaskan di [SPEC.md](SPEC.md).
-
-Di host `archlinux`, layanan pengguna `qrin-receiver.service` menjalankan `serve.mjs` di `127.0.0.1:18788`. Tailscale Serve meneruskan rute `/qrin` ke layanan tersebut. Server membaca `tr.html` dari disk setiap kali diminta, jadi build baru tersedia setelah halaman dimuat ulang. Status layanan dan rute dapat dicek dengan perintah berikut.
-
-```sh
-systemctl --user status qrin-receiver.service
-tailscale serve status
-```
+Build menghasilkan dua halaman HTML mandiri. Lihat [catatan eksperimen](SPEC.md) untuk skenario pengamatan.
