@@ -1,0 +1,197 @@
+export const PART_SIZE = 512;
+export const HEADER_SIZE = 52;
+export const GZIP_LIMIT = 4 * 1024 * 1024;
+export const JSON_LIMIT = 16 * 1024 * 1024;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const magic = encoder.encode('QRN1');
+const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
+  let crc = index;
+  for (let bit = 0; bit < 8; bit++) {
+    crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  return crc;
+});
+
+export const encodeUtf8 = (text) => encoder.encode(text);
+export const decodeUtf8 = (bytes) => decoder.decode(bytes);
+export const isGitMetadata = (name) => name.toLowerCase() === '.git';
+
+export function validateName(name) {
+  if (typeof name !== 'string' || !name || name === '.' || name === '..' ||
+      /[\/\\\u0000\uD800-\uDFFF]/u.test(name) || /^[a-z]:/i.test(name) || isGitMetadata(name)) {
+    throw new Error('Nama file atau folder tidak valid.');
+  }
+}
+
+export function validateProject(project) {
+  if (!project || typeof project !== 'object' || !Array.isArray(project.files) || !project.files.length) {
+    throw new Error('Daftar file proyek tidak valid atau kosong.');
+  }
+  validateName(project.root);
+  const filePaths = new Set();
+  const directories = new Set();
+  for (const file of project.files) {
+    if (!file || typeof file.path !== 'string' || typeof file.text !== 'string' ||
+        /[\u0000\uD800-\uDFFF]/u.test(file.text)) {
+      throw new Error('Path atau isi file proyek tidak valid.');
+    }
+    const segments = file.path.split('/');
+    segments.forEach(validateName);
+    if (filePaths.has(file.path) || directories.has(file.path)) {
+      throw new Error(`Path ganda atau konflik file dan folder pada ${file.path}.`);
+    }
+    filePaths.add(file.path);
+    let directory = '';
+    for (const segment of segments.slice(0, -1)) {
+      directory = directory ? `${directory}/${segment}` : segment;
+      if (filePaths.has(directory)) {
+        throw new Error(`Konflik file dan folder pada ${directory}.`);
+      }
+      directories.add(directory);
+    }
+  }
+  return project;
+}
+
+function sameBytes(first, second) {
+  return first.length === second.length && first.every((byte, index) => byte === second[index]);
+}
+
+export function crc32(...chunks) {
+  let crc = 0xffffffff;
+  for (const bytes of chunks) {
+    for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+async function sha256(bytes) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Verifikasi SHA-256 memerlukan browser modern. Coba buka halaman melalui localhost atau HTTPS.');
+  }
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+}
+
+export async function readLimited(stream, limit, message) {
+  const reader = stream.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) {
+        await reader.cancel();
+        throw new Error(message);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
+}
+
+export async function prepareTransfer(project) {
+  const data = encodeUtf8(JSON.stringify(validateProject(project)));
+  if (data.length > JSON_LIMIT) throw new Error('Data proyek melebihi batas 16 MiB sebelum kompresi.');
+  if (typeof CompressionStream !== 'function') throw new Error('Browser ini belum mendukung kompresi gzip.');
+  const stream = new Blob([data]).stream().pipeThrough(new CompressionStream('gzip'));
+  const gzip = await readLimited(stream, GZIP_LIMIT, 'Data proyek melebihi batas 4 MiB setelah kompresi.');
+  const digest = await sha256(gzip);
+  return { gzip, digest, total: Math.ceil(gzip.length / PART_SIZE) };
+}
+
+export function encodePart(transfer, index) {
+  const { gzip, digest, total } = transfer;
+  if (!Number.isInteger(index) || index < 0 || index >= total) throw new RangeError('Nomor bagian di luar transfer.');
+  const payload = gzip.subarray(index * PART_SIZE, (index + 1) * PART_SIZE);
+  const bytes = new Uint8Array(HEADER_SIZE + payload.length);
+  const header = new DataView(bytes.buffer);
+  bytes.set(magic);
+  header.setUint32(4, index);
+  header.setUint32(8, total);
+  header.setUint32(12, gzip.length);
+  bytes.set(digest, 16);
+  header.setUint32(48, crc32(bytes.subarray(0, 48), payload));
+  bytes.set(payload, HEADER_SIZE);
+  return bytes;
+}
+
+export function decodePart(bytes) {
+  if (bytes.length <= HEADER_SIZE || bytes.length > HEADER_SIZE + PART_SIZE ||
+      !sameBytes(bytes.subarray(0, 4), magic)) return null;
+  const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const index = header.getUint32(4);
+  const total = header.getUint32(8);
+  const length = header.getUint32(12);
+  if (length === 0 || length > GZIP_LIMIT || total !== Math.ceil(length / PART_SIZE) || index >= total) return null;
+  const payload = bytes.subarray(HEADER_SIZE);
+  if (payload.length !== Math.min(PART_SIZE, length - index * PART_SIZE) ||
+      header.getUint32(48) !== crc32(bytes.subarray(0, 48), payload)) return null;
+  return { index, total, length, digest: bytes.subarray(16, 48), payload };
+}
+
+export class Receiver {
+  transfer = null;
+  parts = new Map();
+
+  add(bytes) {
+    const part = decodePart(bytes);
+    if (!part) return 'invalid';
+    if (!this.transfer) {
+      const { length, total, digest } = part;
+      this.transfer = { length, total, digest: digest.slice() };
+    }
+    const { length, total, digest } = this.transfer;
+    if (part.length !== length || part.total !== total || !sameBytes(part.digest, digest)) return 'other';
+    const previous = this.parts.get(part.index);
+    if (previous) {
+      if (sameBytes(part.payload, previous)) return 'duplicate';
+      this.parts.delete(part.index);
+      return 'conflict';
+    }
+    this.parts.set(part.index, part.payload.slice());
+    return 'added';
+  }
+
+  get total() { return this.transfer?.total ?? 0; }
+  get count() { return this.parts.size; }
+  get complete() { return this.total > 0 && this.count === this.total; }
+
+  missingRanges() {
+    const ranges = [];
+    for (let start = 0; start < this.total;) {
+      if (this.parts.has(start)) {
+        start++;
+        continue;
+      }
+      let end = start;
+      while (end + 1 < this.total && !this.parts.has(end + 1)) end++;
+      ranges.push(start === end ? String(start + 1) : `${start + 1}-${end + 1}`);
+      start = end + 1;
+    }
+    return ranges.join(', ');
+  }
+
+  async restore() {
+    if (!this.complete) throw new Error('Masih ada bagian yang belum diterima.');
+    const { length, digest } = this.transfer;
+    const gzip = new Uint8Array(length);
+    for (const [index, payload] of this.parts) gzip.set(payload, index * PART_SIZE);
+    if (!sameBytes(digest, await sha256(gzip))) throw new Error('Verifikasi SHA-256 gagal.');
+    if (typeof DecompressionStream !== 'function') throw new Error('Browser ini belum mendukung dekompresi gzip.');
+    const stream = new Blob([gzip]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const data = await readLimited(stream, JSON_LIMIT, 'Data hasil dekompresi melebihi batas 16 MiB.');
+    return validateProject(JSON.parse(decodeUtf8(data)));
+  }
+}

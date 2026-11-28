@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>QRin · Kirim proyek</title>
+  <style><!-- STYLE --></style>
+</head>
+<body>
+  <main>
+    <header class="site-header">
+      <span class="brand"><span class="brand-mark" aria-hidden="true"></span> QRin</span>
+      <span class="mode">Pengirim · Lokal</span>
+    </header>
+    <div class="intro">
+      <h1>Kirim proyek</h1>
+      <p>Pilih folder proyekmu, lalu arahkan kamera perangkat penerima ke QR yang tampil di sini.</p>
+    </div>
+    <div class="layout">
+      <section class="panel display" aria-labelledby="display-title">
+        <div class="panel-heading">
+          <h2 id="display-title">Tampilan QR</h2>
+          <span class="frame-number" id="frame">—</span>
+        </div>
+        <div class="qr-stage" id="qr-stage">
+          <div class="placeholder" id="placeholder">
+            <span class="finder" aria-hidden="true"></span>
+            <p>QR muncul setelah transfer dimulai.</p>
+          </div>
+          <canvas id="qr" aria-label="QR transfer proyek" hidden></canvas>
+        </div>
+        <p id="display-status" class="panel-foot">Pilih folder untuk menyiapkan QR.</p>
+      </section>
+
+      <section class="panel controls" aria-labelledby="source-title">
+        <h2 id="source-title">Folder sumber</h2>
+        <div class="source-box">
+          <p id="folder-name" class="folder-name">Belum ada folder</p>
+          <p class="muted small">Folder yang dipilih menjadi root proyek. Aturan <code>.gitignore</code> diperiksa otomatis.</p>
+          <input id="folder" type="file" aria-label="Pilih folder proyek" webkitdirectory multiple hidden>
+          <button type="button" id="pick">Pilih folder proyek</button>
+        </div>
+        <dl id="summary" class="metrics" hidden>
+          <div><dt>File</dt><dd id="file-count">—</dd></div>
+          <div><dt>Data gzip</dt><dd id="size">—</dd></div>
+          <div><dt>Jumlah QR</dt><dd id="total">—</dd></div>
+          <div><dt>Satu putaran</dt><dd id="duration">—</dd></div>
+        </dl>
+        <p id="skipped" class="muted small" hidden></p>
+
+        <div class="settings">
+          <label for="speed">Kecepatan tayang <output id="speed-value" for="speed">3 QR/detik</output></label>
+          <input id="speed" type="range" min="1" max="5" value="3">
+          <button class="primary" id="play" type="button" disabled>Mulai tayang</button>
+        </div>
+        <form class="replay" id="replay">
+          <label for="ranges">Tayang ulang bagian tertentu</label>
+          <div class="field-row">
+            <input id="ranges" type="text" placeholder="Contoh 3, 8-12, 20" autocomplete="off" aria-describedby="replay-help" disabled>
+            <button id="replay-button" type="submit" disabled>Putar ulang</button>
+          </div>
+          <p id="replay-help" class="muted small">Masukkan nomor dari penerima. Kosongkan kolom untuk mengulang semua bagian.</p>
+        </form>
+        <p id="status" role="status" class="message" hidden></p>
+      </section>
+    </div>
+  </main>
+  <script><!-- SCRIPT --></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+export const byId = (id) => document.getElementById(id);
+export const number = new Intl.NumberFormat('id-ID');
+export const count = (value) => number.format(value);
+
+export function showMessage(text = '', error = false) {
+  const status = byId('status');
+  status.textContent = text;
+  status.hidden = !text;
+  status.classList.toggle('error', error);
+}
+
+export function describeSize(bytes) {
+  if (bytes < 1024) return `${count(bytes)} B`;
+  const unit = bytes >= 1024 ** 2 ? 'MiB' : 'KiB';
+  const value = bytes / (unit === 'MiB' ? 1024 ** 2 : 1024);
+  return `${number.format(Math.round(value * 10) / 10)} ${unit}`;
+}
+
+export function describeDuration(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  const remaining = seconds % 60;
+  return [minutes && `${minutes} mnt`, (remaining || !minutes) && `${remaining} dtk`].filter(Boolean).join(' ');
+}

@@ -1,0 +1,278 @@
+import { Receiver } from './protocol.js';
+import { decodeImage } from './qr-decoder.js';
+import { createZip, saveProject } from './export.js';
+import { byId, count, showMessage } from './ui.js';
+
+const video = byId('video');
+const scan = byId('scan');
+const reset = byId('reset');
+const missing = byId('missing');
+const save = byId('save');
+const capture = document.createElement('canvas');
+const context = capture.getContext('2d', { willReadFrequently: true });
+const supportsFolderWriting = typeof window.showDirectoryPicker === 'function';
+
+let receiver = new Receiver();
+let project;
+let phase = 'idle';
+let stream;
+let frame;
+let session = 0;
+
+const phaseLabels = {
+  idle: ['Nonaktif', 'Mulai pindai', 'Pratinjau kamera muncul saat pemindaian dimulai.'],
+  opening: ['Meminta izin', 'Membuka kamera…', 'Menunggu akses kamera.'],
+  scanning: ['Aktif', 'Jeda pindai'],
+  paused: ['Dijeda', 'Lanjut pindai', 'Kamera dijeda. Bagian yang terbaca tetap tersimpan.'],
+  verifying: ['Nonaktif', 'Memeriksa data…', 'Semua bagian sudah dipindai.'],
+  failed: ['Nonaktif', 'Pindai ulang', 'Transfer perlu dipindai ulang.'],
+  done: ['Selesai', 'Pemindaian selesai', 'Proyek siap disimpan.'],
+};
+
+function setPhase(value) {
+  phase = value;
+  const [cameraLabel, buttonLabel, placeholder] = phaseLabels[value];
+  byId('camera-status').textContent = cameraLabel;
+  if (placeholder) byId('camera-placeholder').textContent = placeholder;
+  scan.textContent = buttonLabel;
+  scan.disabled = ['opening', 'verifying', 'done'].includes(value);
+  reset.disabled = value === 'idle' && receiver.count === 0;
+}
+
+function stopCamera() {
+  cancelAnimationFrame(frame);
+  stream?.getTracks().forEach((track) => track.stop());
+  stream = undefined;
+  video.pause();
+  video.srcObject = null;
+  video.hidden = true;
+  byId('guide').hidden = true;
+  byId('placeholder').hidden = false;
+}
+
+function updateProgress() {
+  const { count: received, total } = receiver;
+  const pending = receiver.missingRanges();
+  byId('progress').max = total || 1;
+  byId('progress').value = received;
+  byId('progress-text').textContent = total ? `${count(received)} dari ${count(total)} bagian` : 'Menunggu QR pertama';
+  byId('percent').textContent = total ? `${Math.floor(received / total * 100)}%` : '0%';
+  missing.value = pending;
+  byId('missing-box').hidden = !pending;
+  byId('copy').textContent = 'Salin';
+}
+
+function resetTransfer() {
+  session++;
+  stopCamera();
+  receiver = new Receiver();
+  project = undefined;
+  byId('export').hidden = true;
+  byId('files').replaceChildren();
+  updateProgress();
+  setPhase('idle');
+  showMessage();
+}
+
+function cameraError(error) {
+  switch (error.name) {
+    case 'NotAllowedError':
+    case 'SecurityError':
+      return 'Izin kamera ditolak. Izinkan kamera lewat pengaturan situs di browser, lalu pilih Mulai pindai lagi.';
+    case 'NotFoundError':
+      return 'Tidak ada kamera yang tersedia. Hubungkan atau aktifkan kamera, lalu coba lagi.';
+    case 'NotReadableError':
+      return 'Kamera tidak bisa dibuka. Tutup aplikasi lain yang memakai kamera, lalu coba lagi.';
+    default:
+      return `Gagal membuka kamera. ${error.message}`;
+  }
+}
+
+async function startCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showMessage('Kamera tidak tersedia di halaman ini. Buka penerima melalui HTTPS atau localhost di browser yang mendukung kamera.', true);
+    return;
+  }
+  const current = ++session;
+  setPhase('opening');
+  showMessage();
+  try {
+    const selected = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    });
+    if (current !== session) {
+      selected.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    stream = selected;
+    video.srcObject = stream;
+    await video.play();
+    if (current !== session) return;
+    video.hidden = false;
+    byId('guide').hidden = false;
+    byId('placeholder').hidden = true;
+    setPhase('scanning');
+    for (const track of stream.getVideoTracks()) {
+      track.addEventListener('ended', () => {
+        if (current !== session || phase !== 'scanning') return;
+        stopCamera();
+        setPhase('paused');
+        showMessage('Kamera terputus. Pilih Lanjut pindai untuk menghubungkannya kembali.', true);
+      }, { once: true });
+    }
+    scanFrames(current);
+  } catch (error) {
+    if (current !== session) return;
+    stopCamera();
+    setPhase(receiver.total ? 'paused' : 'idle');
+    showMessage(cameraError(error), true);
+  }
+}
+
+function scanFrames(current) {
+  let lastScan = -Infinity;
+  let lastVideoTime = -1;
+  function next(timestamp) {
+    if (current !== session || phase !== 'scanning') return;
+    if (timestamp - lastScan >= 70 && video.readyState >= 2 && video.currentTime !== lastVideoTime && video.videoWidth) {
+      lastScan = timestamp;
+      lastVideoTime = video.currentTime;
+      try {
+        const scale = Math.min(1, 1000 / Math.max(video.videoWidth, video.videoHeight));
+        const width = Math.round(video.videoWidth * scale);
+        const height = Math.round(video.videoHeight * scale);
+        if (capture.width !== width || capture.height !== height) {
+          capture.width = width;
+          capture.height = height;
+        }
+        context.drawImage(video, 0, 0, width, height);
+        const bytes = decodeImage(context.getImageData(0, 0, width, height));
+        if (bytes) {
+          const result = receiver.add(bytes);
+          if (result === 'added' || result === 'conflict') {
+            updateProgress();
+            showMessage(result === 'conflict' ? 'Dua QR berbeda memakai nomor bagian yang sama. Bagian itu akan dipindai ulang.' : '');
+          }
+          if (receiver.complete) {
+            void verifyTransfer(current);
+            return;
+          }
+        }
+      } catch (error) {
+        stopCamera();
+        setPhase('paused');
+        showMessage(`Pemindaian dijeda. ${error.message}`, true);
+        return;
+      }
+    }
+    frame = requestAnimationFrame(next);
+  }
+  frame = requestAnimationFrame(next);
+}
+
+async function verifyTransfer(current) {
+  stopCamera();
+  setPhase('verifying');
+  showMessage('Memeriksa integritas dan menyusun kembali file…');
+  try {
+    const restored = await receiver.restore();
+    if (current !== session) return;
+    project = restored;
+    byId('project-name').textContent = restored.root;
+    byId('file-count').textContent = `${count(restored.files.length)} file siap disimpan.`;
+    const preview = restored.files.slice(0, 200).map(({ path }) => {
+      const item = document.createElement('li');
+      item.textContent = path;
+      return item;
+    });
+    byId('files').replaceChildren(...preview);
+    const note = byId('file-list-note');
+    note.hidden = restored.files.length <= preview.length;
+    note.textContent = `Daftar menampilkan ${count(preview.length)} file pertama. ZIP berisi semua file.`;
+    save.hidden = !supportsFolderWriting;
+    byId('export').hidden = false;
+    setPhase('done');
+    showMessage();
+  } catch (error) {
+    if (current !== session) return;
+    setPhase('failed');
+    showMessage(`Proyek belum bisa dipulihkan. ${error.message} Pilih Pindai ulang untuk memulai transfer baru.`, true);
+  }
+}
+
+scan.addEventListener('click', () => {
+  if (phase === 'scanning') {
+    stopCamera();
+    setPhase('paused');
+    return;
+  }
+  if (phase === 'failed') resetTransfer();
+  void startCamera();
+});
+
+reset.addEventListener('click', resetTransfer);
+window.addEventListener('pagehide', () => {
+  if (phase === 'opening' || phase === 'scanning') {
+    session++;
+    stopCamera();
+    setPhase('paused');
+  }
+});
+
+byId('copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(missing.value);
+    byId('copy').textContent = 'Disalin';
+  } catch {
+    missing.focus();
+    missing.select();
+    showMessage('Nomor bagian sudah dipilih. Gunakan fitur salin di perangkatmu.');
+  }
+});
+
+byId('zip').addEventListener('click', async (event) => {
+  if (!project) return;
+  const currentProject = project;
+  const button = event.currentTarget;
+  button.disabled = true;
+  showMessage('Menyiapkan ZIP…');
+  try {
+    const blob = await createZip(currentProject);
+    if (project !== currentProject) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${currentProject.root}.zip`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    showMessage();
+  } catch (error) {
+    if (project === currentProject) showMessage(`Gagal membuat ZIP. ${error.message}`, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+save.addEventListener('click', async () => {
+  if (!project || !supportsFolderWriting) return;
+  const currentProject = project;
+  save.disabled = true;
+  try {
+    const destination = await window.showDirectoryPicker({ mode: 'readwrite' });
+    if (project !== currentProject) return;
+    reset.disabled = true;
+    showMessage('Menyimpan file proyek…');
+    await saveProject(currentProject, destination);
+    showMessage(`Proyek tersimpan di ${destination.name}/${currentProject.root}.`);
+  } catch (error) {
+    if (error.name !== 'AbortError' && project === currentProject) {
+      showMessage(`${error.message} Kamu masih bisa mengunduh ZIP.`, true);
+    }
+  } finally {
+    save.disabled = false;
+    reset.disabled = phase === 'idle';
+  }
+});

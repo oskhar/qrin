@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; img-src blob: data:; base-uri 'none'; form-action 'none'">
+  <title>QRin · Terima proyek</title>
+  <style><!-- STYLE --></style>
+</head>
+<body>
+  <main>
+    <header class="site-header">
+      <span class="brand"><span class="brand-mark" aria-hidden="true"></span> QRin</span>
+      <span class="mode">Penerima</span>
+    </header>
+    <div class="intro">
+      <h1>Terima proyek</h1>
+      <p>Arahkan kamera ke QR yang berputar. Setelah semua bagian terbaca, simpan proyek dengan struktur folder aslinya.</p>
+    </div>
+    <div class="layout">
+      <section class="panel display" aria-labelledby="camera-title">
+        <div class="panel-heading">
+          <h2 id="camera-title">Kamera</h2>
+          <span class="frame-number" id="camera-status">Nonaktif</span>
+        </div>
+        <div class="camera-stage">
+          <div class="placeholder" id="placeholder">
+            <span class="finder" aria-hidden="true"></span>
+            <p id="camera-placeholder">Pratinjau kamera muncul saat pemindaian dimulai.</p>
+          </div>
+          <video id="video" aria-label="Pratinjau kamera" playsinline muted hidden></video>
+          <div id="guide" class="camera-guide" aria-hidden="true" hidden></div>
+        </div>
+        <p class="panel-foot">Paskan QR dalam bingkai. Jika banyak bagian terlewat, turunkan kecepatan tayang di pengirim.</p>
+      </section>
+
+      <section class="panel controls" aria-labelledby="progress-title">
+        <h2 id="progress-title">Progres transfer</h2>
+        <div class="progress-heading">
+          <span id="progress-text">Menunggu QR pertama</span>
+          <span id="percent">0%</span>
+        </div>
+        <progress id="progress" max="1" value="0" aria-labelledby="progress-title"></progress>
+        <div class="button-row">
+          <button class="primary" id="scan" type="button">Mulai pindai</button>
+          <button id="reset" type="button" disabled>Reset</button>
+        </div>
+        <p id="status" role="status" class="message" hidden></p>
+
+        <div class="missing" id="missing-box" hidden>
+          <label for="missing">Bagian yang masih kurang</label>
+          <textarea id="missing" readonly rows="3" spellcheck="false"></textarea>
+          <div class="missing-foot">
+            <p class="muted small">Masukkan daftar ini di pengirim untuk menayangkan bagian yang terlewat.</p>
+            <button id="copy" type="button">Salin</button>
+          </div>
+        </div>
+        <div class="export" id="export" hidden>
+          <h3 id="project-name"></h3>
+          <p class="muted small" id="file-count"></p>
+          <details>
+            <summary>Daftar file</summary>
+            <ul id="files" class="file-list"></ul>
+            <p class="muted small" id="file-list-note" hidden></p>
+          </details>
+          <div class="button-row">
+            <button class="primary" id="zip" type="button">Unduh ZIP</button>
+            <button id="save" type="button" hidden>Simpan ke folder</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script><!-- SCRIPT --></script>
+</body>
+</html>
