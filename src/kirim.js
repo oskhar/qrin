@@ -1,17 +1,22 @@
-import { collectProject } from './source.js';
+import { collectProject, encodeProjectFiles } from './source.js';
 import { encodePart, prepareTransfer } from './protocol.js';
 import { createMatrix, drawMatrix } from './qr-encoder.js';
 import { parseRanges } from './ranges.js';
-import { byId, count, describeDuration, describeSize, showMessage } from './ui.js';
+import { createZip } from './export.js';
+import { byId, count, describeDuration, describeSize, downloadBlob, showMessage } from './ui.js';
 
 const folderInput = byId('folder');
 const pick = byId('pick');
+const mode = byId('transfer-mode');
+const zip = byId('zip');
 const play = byId('play');
 const speed = byId('speed');
 const ranges = byId('ranges');
 const stage = byId('qr-stage');
 const canvas = byId('qr');
 
+let selection = [];
+let zipProject;
 let transfer;
 let playback;
 let position = 0;
@@ -38,6 +43,7 @@ function stopTimer() {
 
 function clearTransfer() {
   stopTimer();
+  zipProject = undefined;
   transfer = undefined;
   playback = undefined;
   position = 0;
@@ -49,6 +55,8 @@ function clearTransfer() {
   byId('frame').textContent = '—';
   byId('summary').hidden = true;
   byId('skipped').hidden = true;
+  zip.disabled = true;
+  for (const id of ['size', 'total', 'duration']) byId(id).textContent = '—';
   play.textContent = 'Mulai tayang';
   ranges.value = '';
   setTransferControls(false);
@@ -124,35 +132,83 @@ pick.addEventListener('click', () => {
   folderInput.click();
 });
 
-folderInput.addEventListener('change', async () => {
-  const selection = Array.from(folderInput.files);
+async function prepareSelection() {
   clearTransfer();
-  pick.disabled = true;
+  const includeAll = mode.value === 'full';
+  zip.hidden = !includeAll;
   const selectedRoot = selection[0]?.webkitRelativePath.split('/')[0];
   byId('folder-name').textContent = selectedRoot || 'Belum ada folder';
+  if (!selection.length) {
+    setDisplayStatus('Pilih folder untuk menyiapkan QR.');
+    showMessage();
+    return;
+  }
+  pick.disabled = true;
+  mode.disabled = true;
   setDisplayStatus('Menyiapkan data proyek.');
   showMessage('Membaca file dan menerapkan .gitignore.');
   try {
-    const { project, skipped } = await collectProject(selection);
+    const { project, skipped } = await collectProject(selection, { includeAll });
     updateSkipped(skipped);
-    if (!project) throw new Error('Folder ini tidak memiliki file teks yang bisa dikirim.');
-    const prepared = await prepareTransfer(project);
+    if (!project) {
+      throw new Error(includeAll
+        ? 'Folder ini tidak memiliki file yang lolos filter.'
+        : 'Folder ini tidak memiliki file teks yang bisa dikirim.');
+    }
+    if (includeAll) zipProject = project;
+    byId('file-count').textContent = count(project.files.length);
+    byId('summary').hidden = false;
+    const prepared = await prepareTransfer(includeAll ? await encodeProjectFiles(project) : project);
     const firstMatrix = createMatrix(encodePart(prepared, 0));
     qrVersion = (firstMatrix.size - 17) / 4;
     transfer = prepared;
-    byId('file-count').textContent = count(project.files.length);
     byId('size').textContent = describeSize(transfer.gzip.length);
     byId('total').textContent = count(transfer.total);
-    byId('summary').hidden = false;
     updateSpeed();
     setTransferControls(true);
     setDisplayStatus('Siap. Buka penerima sebelum mulai tayang.');
     showMessage();
   } catch (error) {
-    setDisplayStatus('Pilih folder untuk menyiapkan QR.');
-    showMessage(error.message, true);
+    if (zipProject) {
+      setDisplayStatus(`QR tidak tersedia. ${error.message} Proyek bisa diunduh sebagai ZIP.`);
+      showMessage();
+    } else {
+      setDisplayStatus('Pilih folder untuk menyiapkan QR.');
+      showMessage(error.message, true);
+    }
   } finally {
     pick.disabled = false;
+    mode.disabled = false;
+    zip.disabled = !zipProject;
+  }
+}
+
+folderInput.addEventListener('change', () => {
+  selection = Array.from(folderInput.files);
+  void prepareSelection();
+});
+
+mode.addEventListener('change', () => {
+  void prepareSelection();
+});
+
+zip.addEventListener('click', async () => {
+  if (!zipProject) return;
+  zip.disabled = true;
+  pick.disabled = true;
+  mode.disabled = true;
+  zip.textContent = 'Menyiapkan ZIP…';
+  showMessage();
+  try {
+    const blob = await createZip(zipProject);
+    downloadBlob(blob, `${zipProject.root}.zip`);
+  } catch (error) {
+    showMessage(`Gagal membuat ZIP. ${error.message}`, true);
+  } finally {
+    zip.textContent = 'Unduh ZIP';
+    zip.disabled = false;
+    pick.disabled = false;
+    mode.disabled = false;
   }
 });
 

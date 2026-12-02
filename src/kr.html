@@ -32,16 +32,25 @@
           </div>
           <canvas id="qr" aria-label="QR transfer proyek" hidden></canvas>
         </div>
-        <p id="display-status" class="panel-foot">Pilih folder untuk menyiapkan QR.</p>
+        <p id="display-status" class="panel-foot" role="status">Pilih folder untuk menyiapkan QR.</p>
       </section>
 
       <section class="panel controls" aria-labelledby="source-title">
         <h2 id="source-title">Folder sumber</h2>
         <div class="source-box">
+          <label for="transfer-mode">Mode pengiriman</label>
+          <select id="transfer-mode" aria-describedby="mode-help">
+            <option value="text">Teks saja</option>
+            <option value="full">Lengkap + unduh ZIP</option>
+          </select>
+          <p id="mode-help" class="muted small">Mode lengkap menyertakan gambar dan file biner lain.</p>
           <p id="folder-name" class="folder-name">Belum ada folder</p>
           <p class="muted small">Folder yang dipilih menjadi root proyek. Aturan <code>.gitignore</code> diperiksa otomatis.</p>
           <input id="folder" type="file" aria-label="Pilih folder proyek" webkitdirectory multiple hidden>
-          <button type="button" id="pick">Pilih folder proyek</button>
+          <div class="button-row">
+            <button type="button" id="pick">Pilih folder proyek</button>
+            <button type="button" id="zip" disabled hidden>Unduh ZIP</button>
+          </div>
         </div>
         <dl id="summary" class="metrics" hidden>
           <div><dt>File</dt><dd id="file-count">—</dd></div>

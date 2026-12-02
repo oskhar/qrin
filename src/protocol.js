@@ -25,6 +25,11 @@ export function validateName(name) {
   }
 }
 
+function isBase64(value) {
+  return typeof value === 'string' && value.length % 4 === 0 &&
+    !/[^A-Za-z0-9+/]/.test(value.replace(/={1,2}$/, ''));
+}
+
 export function validateProject(project) {
   if (!project || typeof project !== 'object' || !Array.isArray(project.files) || !project.files.length) {
     throw new Error('Daftar file proyek tidak valid atau kosong.');
@@ -33,10 +38,14 @@ export function validateProject(project) {
   const filePaths = new Set();
   const directories = new Set();
   for (const file of project.files) {
-    if (!file || typeof file.path !== 'string' || typeof file.text !== 'string' ||
-        /[\u0000\uD800-\uDFFF]/u.test(file.text)) {
+    if (!file || typeof file.path !== 'string') {
       throw new Error('Path atau isi file proyek tidak valid.');
     }
+    const { text, base64 } = file;
+    const validContent = base64 === undefined
+      ? typeof text === 'string' && !/[\u0000\uD800-\uDFFF]/u.test(text)
+      : text === undefined && isBase64(base64);
+    if (!validContent) throw new Error(`Isi file proyek tidak valid. ${file.path}`);
     const segments = file.path.split('/');
     segments.forEach(validateName);
     if (filePaths.has(file.path) || directories.has(file.path)) {

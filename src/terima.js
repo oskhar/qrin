@@ -1,7 +1,7 @@
 import { Receiver } from './protocol.js';
 import { decodeImage } from './qr-decoder.js';
 import { createZip, saveProject } from './export.js';
-import { byId, count, showMessage } from './ui.js';
+import { byId, count, downloadBlob, showMessage } from './ui.js';
 
 const video = byId('video');
 const scan = byId('scan');
@@ -240,14 +240,7 @@ byId('zip').addEventListener('click', async (event) => {
   try {
     const blob = await createZip(currentProject);
     if (project !== currentProject) return;
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${currentProject.root}.zip`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    downloadBlob(blob, `${currentProject.root}.zip`);
     showMessage();
   } catch (error) {
     if (project === currentProject) showMessage(`Gagal membuat ZIP. ${error.message}`, true);

@@ -1,15 +1,23 @@
-import { BlobWriter, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js/lib/zip-core-native.js';
+import { BlobReader, BlobWriter, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js/lib/zip-core-native.js';
 import { encodeUtf8 } from './protocol.js';
+
+function fileBytes({ text, base64 }) {
+  if (base64 === undefined) return encodeUtf8(text);
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < bytes.length; index++) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
 
 export async function createZip(project) {
   const writer = new ZipWriter(new BlobWriter('application/zip'), {
     useWebWorkers: false,
-    zip64: project.files.length >= 65535,
   });
-  for (const { path, text } of project.files) {
-    const name = `${project.root}/${path}`;
+  for (const file of project.files) {
+    const name = `${project.root}/${file.path}`;
     if (encodeUtf8(name).length > 65535) throw new Error(`Path terlalu panjang untuk ZIP. ${name}`);
-    await writer.add(name, new Uint8ArrayReader(encodeUtf8(text)));
+    const reader = file.blob ? new BlobReader(file.blob) : new Uint8ArrayReader(fileBytes(file));
+    await writer.add(name, reader);
   }
   return writer.close();
 }
@@ -31,7 +39,8 @@ export async function saveProject(project, destination) {
   }
   const root = await destination.getDirectoryHandle(project.root, { create: true });
   const directories = new Map([['', root]]);
-  for (const { path, text } of project.files) {
+  for (const entry of project.files) {
+    const { path } = entry;
     try {
       const segments = path.split('/');
       const filename = segments.pop();
@@ -49,7 +58,7 @@ export async function saveProject(project, destination) {
       const file = await parent.getFileHandle(filename, { create: true });
       const writable = await file.createWritable();
       try {
-        await writable.write(encodeUtf8(text));
+        await writable.write(fileBytes(entry));
         await writable.close();
       } catch (error) {
         await writable.abort().catch(() => {});

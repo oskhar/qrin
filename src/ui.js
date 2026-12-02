@@ -9,6 +9,17 @@ export function showMessage(text = '', error = false) {
   status.classList.toggle('error', error);
 }
 
+export function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
 export function describeSize(bytes) {
   if (bytes < 1024) return `${count(bytes)} B`;
   const unit = bytes >= 1024 ** 2 ? 'MiB' : 'KiB';

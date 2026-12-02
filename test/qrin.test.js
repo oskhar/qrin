@@ -11,7 +11,7 @@ import {
   crc32, decodePart, decodeUtf8, encodePart, encodeUtf8, GZIP_LIMIT, HEADER_SIZE, JSON_LIMIT,
   PART_SIZE, prepareTransfer, Receiver, validateProject
 } from '../src/protocol.js';
-import { collectProject } from '../src/source.js';
+import { collectProject, encodeProjectFiles } from '../src/source.js';
 import { createMatrix, drawMatrix } from '../src/qr-encoder.js';
 import { decodeImage } from '../src/qr-decoder.js';
 import { createZip, saveProject } from '../src/export.js';
@@ -114,6 +114,59 @@ test('checksum standar, urutan acak, duplikat, bagian rusak dan transfer berbeda
   await zip.close();
 });
 
+test('mode lengkap mempertahankan byte gambar di ZIP pengirim dan hasil pindai', async () => {
+  const image = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0, 0xff);
+  const fixtures = [
+    file('.gitignore', 'private/\n'),
+    file('src/index.txt', '\ufeffHalo\r\n'),
+    file('img/logo.png', image, 'image/png'),
+    file('kosong', ''),
+    file('private/hidden.png', image),
+    file('.git/config', 'metadata'),
+    file('link.png', '', 'inode/symlink'),
+  ];
+
+  const { project: textOnly } = await collectProject(fixtures);
+  assert.deepEqual(textOnly.files.map(({ path }) => path), ['.gitignore', 'kosong', 'src/index.txt']);
+
+  const { project, skipped } = await collectProject(fixtures, { includeAll: true });
+  assert.deepEqual(skipped, { git: 1, ignored: 1, binary: 0, symlink: 1 });
+  const transfer = await prepareTransfer(await encodeProjectFiles(project));
+  const receiver = new Receiver();
+  for (let index = 0; index < transfer.total; index++) receiver.add(encodePart(transfer, index));
+
+  for (const source of [project, await receiver.restore()]) {
+    const zip = new ZipReader(new BlobReader(await createZip(source)), { useWebWorkers: false });
+    try {
+      const entries = await zip.getEntries();
+      assert.deepEqual(entries.map(({ filename }) => filename), [
+        'proyek/.gitignore', 'proyek/img/logo.png', 'proyek/kosong', 'proyek/src/index.txt',
+      ]);
+      for (const entry of entries) {
+        const original = fixtures.find(({ webkitRelativePath }) => webkitRelativePath === entry.filename);
+        assert.deepEqual(await entry.getData(new Uint8ArrayWriter()), new Uint8Array(await original.arrayBuffer()));
+      }
+    } finally {
+      await zip.close();
+    }
+  }
+});
+
+test('file lengkap yang melebihi batas QR tetap bisa masuk ZIP lokal', async () => {
+  const data = new Uint8Array(JSON_LIMIT);
+  data.set([0xff, 0x20]);
+  const { project } = await collectProject([file('besar.bin', data)], { includeAll: true });
+  await assert.rejects(encodeProjectFiles(project), /16 MiB/);
+  const zip = new ZipReader(new BlobReader(await createZip(project)), { useWebWorkers: false });
+  try {
+    const [entry] = await zip.getEntries();
+    assert.equal(entry.filename, 'proyek/besar.bin');
+    assert.deepEqual(await entry.getData(new Uint8ArrayWriter()), data);
+  } finally {
+    await zip.close();
+  }
+});
+
 function encodedTransfer(gzip, digest = createHash('sha256').update(gzip).digest()) {
   const transfer = { gzip, total: Math.ceil(gzip.length / PART_SIZE), digest };
   const receiver = new Receiver();
@@ -130,6 +183,9 @@ test('batas transfer dan hasil dekompresi, SHA-256, serta validasi path', async 
   }
   for (const paths of [['a', 'a/b'], ['a/b', 'a'], ['a', 'a']]) {
     assert.throws(() => validateProject({ root: 'proyek', files: paths.map((path) => ({ path, text: '' })) }));
+  }
+  for (const data of [{ base64: 'x' }, { base64: 'A!==' }, { base64: 'AAAA', text: '' }]) {
+    assert.throws(() => validateProject({ root: 'proyek', files: [{ path: 'logo.png', ...data }] }), /tidak valid/);
   }
   const receiver = encodedTransfer(gzipSync('data'), new Uint8Array(32));
   await assert.rejects(receiver.restore(), /SHA-256/);
@@ -194,9 +250,13 @@ test('ekspor folder memakai path apa adanya dan menolak root yang sudah ada', as
     }
   });
   try {
-    const project = { root: 'proyek', files: [{ path: 'src/a.txt', text: '\ufeffisi\r\n' }] };
+    const project = { root: 'proyek', files: [
+      { path: 'src/a.txt', text: '\ufeffisi\r\n' },
+      { path: 'img/logo.png', base64: 'AP8=' },
+    ] };
     await saveProject(project, createHandle(root));
     assert.deepEqual(new Uint8Array(await readFile(join(root, 'proyek/src/a.txt'))), encodeUtf8(project.files[0].text));
+    assert.deepEqual(new Uint8Array(await readFile(join(root, 'proyek/img/logo.png'))), Uint8Array.of(0, 255));
     const existingDestination = { getDirectoryHandle: async () => ({}) };
     await assert.rejects(saveProject(project, existingDestination), /Sudah ada/);
   } finally {
