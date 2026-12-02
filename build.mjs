@@ -17,6 +17,9 @@ async function licenses(inputs) {
     for (const name of legal) {
       notices.push(`${manifest.name} ${manifest.version} · ${name}\n${await readFile(join(folder, name), 'utf8')}`);
     }
+    if (manifest.name === 'zxing-wasm') {
+      notices.push(await readFile('licenses/zxing-reader.txt', 'utf8'));
+    }
     if (!legal.length) {
       const readme = files.find((name) => /^readme\./i.test(name));
       const contents = readme ? await readFile(join(folder, readme), 'utf8') : '';
@@ -35,6 +38,7 @@ for (const [name, entry] of [['kr', 'kirim'], ['tr', 'terima']]) {
     platform: 'browser',
     format: 'iife',
     target: 'es2020',
+    loader: { '.wasm': 'binary' },
     minify: true,
     legalComments: 'inline',
     metafile: true,

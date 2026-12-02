@@ -1,5 +1,5 @@
-import { collectProject, encodeProjectFiles } from './source.js';
-import { encodePart, prepareTransfer } from './protocol.js';
+import { collectProject } from './source.js';
+import { encodeOpticalFrame, playbackOrder, prepareOpticalTransfer, QR_PROFILES } from './optical.js';
 import { createMatrix, drawMatrix } from './qr-encoder.js';
 import { parseRanges } from './ranges.js';
 import { createZip } from './export.js';
@@ -11,9 +11,11 @@ const mode = byId('transfer-mode');
 const zip = byId('zip');
 const play = byId('play');
 const speed = byId('speed');
+const profile = byId('qr-profile');
 const ranges = byId('ranges');
 const stage = byId('qr-stage');
 const canvas = byId('qr');
+const fullscreen = byId('fullscreen');
 
 let selection = [];
 let zipProject;
@@ -22,6 +24,7 @@ let playback;
 let position = 0;
 let running = false;
 let timer;
+let deadline;
 let matrix;
 let qrVersion;
 let displayedIndex = -1;
@@ -32,6 +35,7 @@ function setDisplayStatus(text) {
 
 function setTransferControls(enabled) {
   play.disabled = !enabled;
+  fullscreen.disabled = !enabled;
   ranges.disabled = !enabled;
   byId('replay-button').disabled = !enabled;
 }
@@ -64,7 +68,7 @@ function clearTransfer() {
 
 function updateSpeed() {
   byId('speed-value').textContent = `${speed.value} QR/detik`;
-  if (transfer) byId('duration').textContent = describeDuration(Math.ceil(transfer.total / Number(speed.value)));
+  if (transfer) byId('duration').textContent = describeDuration(Math.ceil(transfer.frameCount / Number(speed.value)));
 }
 
 function updateSkipped(skipped) {
@@ -85,32 +89,38 @@ function sizeCanvas() {
   if (!matrix) return;
   const modules = matrix.size + 8;
   const width = Math.max(modules, Math.min(stage.clientWidth - 18, stage.clientHeight - 18));
-  const cssScale = Math.max(1, Math.floor(width / modules));
-  const pixelScale = Math.max(3, Math.round(cssScale * window.devicePixelRatio));
-  canvas.style.setProperty('--qr-size', `${modules * cssScale}px`);
-  drawMatrix(canvas, matrix, pixelScale);
+  const dpr = window.devicePixelRatio;
+  const pixelsPerModule = Math.max(1, Math.floor(width * dpr / modules));
+  canvas.style.setProperty('--qr-size', `${modules * pixelsPerModule / dpr}px`);
 }
 
 function showFrame() {
   const index = playback.indices[position];
   if (index !== displayedIndex) {
-    matrix = createMatrix(encodePart(transfer, index), qrVersion);
+    matrix = createMatrix(encodeOpticalFrame(transfer, index), qrVersion, QR_PROFILES[transfer.profile].correction);
+    drawMatrix(canvas, matrix, 1);
     sizeCanvas();
     displayedIndex = index;
   }
-  byId('frame').textContent = `${count(index + 1)} / ${count(transfer.total)}`;
+  byId('frame').textContent = index < transfer.total
+    ? `${count(index + 1)} / ${count(transfer.total)}`
+    : `Cadangan ${count(index - transfer.total + 1)} / ${count(transfer.frameCount - transfer.total)}`;
   byId('placeholder').hidden = true;
   canvas.hidden = false;
 }
 
-function scheduleFrame() {
+function scheduleFrame(resetDeadline = false) {
   clearTimeout(timer);
   if (!running) return;
+  const interval = 1000 / Number(speed.value);
+  if (resetDeadline) deadline = performance.now() + interval;
   timer = setTimeout(() => {
     position = (position + 1) % playback.indices.length;
     showFrame();
+    deadline += interval;
+    if (deadline <= performance.now()) deadline = performance.now() + interval;
     scheduleFrame();
-  }, 1000 / Number(speed.value));
+  }, Math.max(0, deadline - performance.now()));
 }
 
 function startPlayback() {
@@ -120,7 +130,7 @@ function startPlayback() {
   setDisplayStatus(playback.targeted
     ? `Mengulang ${count(playback.indices.length)} bagian pilihan.`
     : 'Menayangkan semua bagian secara berulang.');
-  scheduleFrame();
+  scheduleFrame(true);
 }
 
 pick.addEventListener('click', () => {
@@ -145,6 +155,7 @@ async function prepareSelection() {
   }
   pick.disabled = true;
   mode.disabled = true;
+  profile.disabled = true;
   setDisplayStatus('Menyiapkan data proyek.');
   showMessage('Membaca file dan menerapkan .gitignore.');
   try {
@@ -158,12 +169,13 @@ async function prepareSelection() {
     if (includeAll) zipProject = project;
     byId('file-count').textContent = count(project.files.length);
     byId('summary').hidden = false;
-    const prepared = await prepareTransfer(includeAll ? await encodeProjectFiles(project) : project);
-    const firstMatrix = createMatrix(encodePart(prepared, 0));
+    const selectedProfile = Number(profile.value);
+    const prepared = await prepareOpticalTransfer(project, selectedProfile);
+    const firstMatrix = createMatrix(encodeOpticalFrame(prepared, 0), undefined, QR_PROFILES[selectedProfile].correction);
     qrVersion = (firstMatrix.size - 17) / 4;
     transfer = prepared;
     byId('size').textContent = describeSize(transfer.gzip.length);
-    byId('total').textContent = count(transfer.total);
+    byId('total').textContent = count(transfer.frameCount);
     updateSpeed();
     setTransferControls(true);
     setDisplayStatus('Siap. Buka penerima sebelum mulai tayang.');
@@ -179,6 +191,7 @@ async function prepareSelection() {
   } finally {
     pick.disabled = false;
     mode.disabled = false;
+    profile.disabled = false;
     zip.disabled = !zipProject;
   }
 }
@@ -192,11 +205,18 @@ mode.addEventListener('change', () => {
   void prepareSelection();
 });
 
+profile.addEventListener('change', () => {
+  speed.value = QR_PROFILES[Number(profile.value)].speed;
+  updateSpeed();
+  void prepareSelection();
+});
+
 zip.addEventListener('click', async () => {
   if (!zipProject) return;
   zip.disabled = true;
   pick.disabled = true;
   mode.disabled = true;
+  profile.disabled = true;
   zip.textContent = 'Menyiapkan ZIP…';
   showMessage();
   try {
@@ -209,6 +229,7 @@ zip.addEventListener('click', async () => {
     zip.disabled = false;
     pick.disabled = false;
     mode.disabled = false;
+    profile.disabled = false;
   }
 });
 
@@ -221,7 +242,7 @@ play.addEventListener('click', () => {
     return;
   }
   if (!playback) {
-    playback = { indices: Array.from({ length: transfer.total }, (_, index) => index), targeted: false };
+    playback = { indices: playbackOrder(transfer), targeted: false };
   }
   showMessage();
   startPlayback();
@@ -234,7 +255,7 @@ byId('replay').addEventListener('submit', (event) => {
     const value = ranges.value.trim();
     const indices = value
       ? parseRanges(value, transfer.total)
-      : Array.from({ length: transfer.total }, (_, index) => index);
+      : playbackOrder(transfer);
     playback = { indices, targeted: Boolean(value) };
     position = 0;
     showMessage();
@@ -246,6 +267,15 @@ byId('replay').addEventListener('submit', (event) => {
 
 speed.addEventListener('input', () => {
   updateSpeed();
-  scheduleFrame();
+  scheduleFrame(true);
+});
+fullscreen.hidden = !document.fullscreenEnabled;
+fullscreen.addEventListener('click', async () => {
+  try {
+    await stage.requestFullscreen();
+    if (!running) play.click();
+  } catch (error) {
+    showMessage(`Gagal membuka layar penuh. ${error.message}`, true);
+  }
 });
 new ResizeObserver(sizeCanvas).observe(stage);

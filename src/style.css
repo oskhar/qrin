@@ -34,6 +34,7 @@ h1 { font-size: clamp(2.25rem, 6vw, 4rem); letter-spacing: -.055em; line-height:
 .finder { width: 5rem; height: 5rem; border: 2px dashed #618784; border-radius: 1rem; display: grid; place-items: center; }
 .finder::after { content: ""; width: 1.7rem; height: 1.7rem; border: 2px solid var(--accent); border-radius: .25rem; }
 #qr { display: block; width: var(--qr-size); height: var(--qr-size); image-rendering: pixelated; }
+.qr-stage:fullscreen { width: 100vw; height: 100vh; border: 0; border-radius: 0; background: #fff; }
 #video { position: absolute; width: 100%; height: 100%; object-fit: contain; }
 .camera-guide { position: absolute; width: min(70%, 18rem); aspect-ratio: 1; border: 1px solid var(--accent); border-radius: .7rem; pointer-events: none; }
 .panel-foot { margin-top: .85rem; color: var(--muted); line-height: 1.5; font-size: .875rem; }

@@ -1,7 +1,12 @@
 import QRCode from 'qrcode';
 
-export function createMatrix(bytes, version) {
-  return QRCode.create([{ mode: 'byte', data: bytes }], { errorCorrectionLevel: 'M', version }).modules;
+export function createMatrix(bytes, version, correction = 'M') {
+  return QRCode.create([{ mode: 'byte', data: bytes }], {
+    errorCorrectionLevel: correction,
+    version,
+    // QRin payloads are compressed, so their bit patterns vary across frames.
+    maskPattern: 4,
+  }).modules;
 }
 
 export function drawMatrix(canvas, matrix, moduleSize) {

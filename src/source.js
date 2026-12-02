@@ -95,7 +95,7 @@ export async function collectProject(selection, { includeAll = false } = {}) {
     node.files.set(filename, file);
   }
 
-  let documentSize = encodeUtf8(JSON.stringify({ root, files: [] })).length;
+  let textSize = 0;
   async function visit(node, prefix, rules) {
     const ignoreFile = node.files.get('.gitignore');
     if (ignoreFile) {
@@ -131,10 +131,9 @@ export async function collectProject(selection, { includeAll = false } = {}) {
         skipped.binary++;
         continue;
       }
-      const entry = { path, text };
-      documentSize += encodeUtf8(JSON.stringify(entry)).length + (files.length ? 1 : 0);
-      if (documentSize > JSON_LIMIT) throw new Error('Data proyek melebihi batas 16 MiB sebelum kompresi.');
-      files.push(entry);
+      textSize += bytes.length;
+      if (textSize > JSON_LIMIT) throw new Error('Data proyek melebihi batas 16 MiB sebelum kompresi.');
+      files.push({ path, text });
     }
     for (const [name, child] of node.directories) {
       const path = `${prefix}${name}/`;
@@ -150,19 +149,4 @@ export async function collectProject(selection, { includeAll = false } = {}) {
   if (!files.length) return { project: null, skipped };
   files.sort((left, right) => left.path < right.path ? -1 : Number(left.path > right.path));
   return { project: { root, files }, skipped };
-}
-
-export async function encodeProjectFiles({ root, files }) {
-  let documentSize = encodeUtf8(JSON.stringify({ root, files: [] })).length + files.length - 1;
-  for (const { path, blob } of files) {
-    documentSize += encodeUtf8(JSON.stringify({ path, base64: '' })).length + 4 * Math.ceil(blob.size / 3);
-    if (documentSize > JSON_LIMIT) throw new Error('Data proyek melebihi batas 16 MiB sebelum kompresi.');
-  }
-
-  const entries = [];
-  for (const { path, blob } of files) {
-    const bytes = await readFile(blob, path);
-    entries.push({ path, base64: btoa(byteString(bytes)) });
-  }
-  return { root, files: entries };
 }

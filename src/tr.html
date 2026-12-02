@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; img-src blob: data:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; media-src blob:; img-src blob: data:; base-uri 'none'; form-action 'none'">
   <title>QRin · Terima proyek</title>
   <style><!-- STYLE --></style>
 </head>
@@ -33,7 +33,7 @@
           <video id="video" aria-label="Pratinjau kamera" playsinline muted hidden></video>
           <div id="guide" class="camera-guide" aria-hidden="true" hidden></div>
         </div>
-        <p class="panel-foot">Paskan QR dalam bingkai. Jika banyak bagian terlewat, turunkan kecepatan tayang di pengirim.</p>
+        <p class="panel-foot">Penuhi bingkai kamera dengan QR dan pertahankan fokus. QR cadangan membantu memulihkan bagian yang terlewat.</p>
       </section>
 
       <section class="panel controls" aria-labelledby="progress-title">

@@ -6,7 +6,8 @@ Eksperimen ini melihat pengaruh laju tayang terhadap jumlah bingkai QR yang dapa
 
 | Variabel | Cara mengamati |
 | --- | --- |
-| Laju tayang | Bandingkan 1, 3, dan 5 QR per detik dengan kamera dan posisi yang sama. |
+| Laju tayang | Bandingkan 5, 12, dan 15 QR per detik dengan kamera dan posisi yang sama. |
+| Kepadatan | Bandingkan mode Cepat dan Lebih mudah dipindai pada laju yang sama. |
 | Titik mulai | Mulai memindai setelah beberapa bingkai pertama sudah lewat. |
 | Jarak dan sudut | Ubah satu faktor tiap percobaan dan catat bagian yang terlewat. |
 | Pengulangan | Amati apakah bagian yang sempat terlewat terbaca pada putaran berikutnya. |
@@ -17,5 +18,12 @@ Eksperimen ini melihat pengaruh laju tayang terhadap jumlah bingkai QR yang dapa
 - Jeda pemindaian, lanjutkan dengan bingkai yang sama, lalu periksa bahwa bingkai duplikat hanya dihitung sekali.
 - Sengaja lewatkan beberapa bingkai, kemudian tayangkan ulang nomor yang ditunjukkan pemindai.
 - Ulangi skenario pada laju berbeda dan bandingkan durasi sampai progres mencapai 100%.
+
+## Format transfer QRN2
+
+- Gzip berisi panjang manifest 32-bit big-endian, manifest JSON UTF-8 dengan nama root, path, dan ukuran file, lalu byte file berurutan. Ukuran paket dibatasi 16 MiB sebelum kompresi dan 4 MiB setelah gzip.
+- Satu QR Byte Mode membawa header 47 byte dan satu potongan data. Header berisi `QRN2`, panjang gzip (4 byte), indeks bingkai (2 byte), profil (1 byte), SHA-256 gzip (32 byte), dan CRC-32 atas 43 byte awal header serta potongan data (4 byte). Semua bilangan multibyte memakai big-endian. Profil 0 membawa 1.024 byte dengan koreksi QR tingkat M. Profil 1 membawa 2.752 byte dengan tingkat L.
+- Data dibagi dalam kelompok sampai 16 potongan. Setiap kelompok mendapat satu QR paritas per dua potongan data, dibulatkan ke atas, kecuali transfer satu potongan yang langsung ditayangkan berulang. Paritas Reed–Solomon memakai matriks Cauchy di GF(256), sehingga penerima dapat memulihkan kelompok ketika sudah membaca sejumlah bingkai unik yang setara dengan jumlah potongan datanya. Penayang menyelingi kelompok untuk menyebarkan kehilangan beruntun.
+- Penerima memverifikasi SHA-256 sebelum mengekspor file dan dapat membaca juga format QRN1. Daftar tayang ulang selalu merujuk pada nomor potongan data mulai dari 1.
 
 Kedua halaman berisi dependensinya sendiri. Akses kamera pada halaman pemindai mengikuti izin dan dukungan konteks aman di browser.

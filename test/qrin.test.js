@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -11,9 +11,10 @@ import {
   crc32, decodePart, decodeUtf8, encodePart, encodeUtf8, GZIP_LIMIT, HEADER_SIZE, JSON_LIMIT,
   PART_SIZE, prepareTransfer, Receiver, validateProject
 } from '../src/protocol.js';
-import { collectProject, encodeProjectFiles } from '../src/source.js';
+import { encodeOpticalFrame, playbackOrder, prepareOpticalTransfer, QR_PROFILES, TransferReceiver } from '../src/optical.js';
+import { collectProject } from '../src/source.js';
 import { createMatrix, drawMatrix } from '../src/qr-encoder.js';
-import { decodeImage } from '../src/qr-decoder.js';
+import { createDecoder, decodeImage } from '../src/qr-decoder.js';
 import { createZip, saveProject } from '../src/export.js';
 import { parseRanges } from '../src/ranges.js';
 
@@ -80,7 +81,7 @@ test('checksum standar, urutan acak, duplikat, bagian rusak dan transfer berbeda
   assert.ok(parts.length >= 6);
   assert.equal(crc32(encodeUtf8('123456789')), 0xcbf43926);
   assert.equal(decodePart(parts[0]).payload.length, PART_SIZE);
-  const receiver = new Receiver();
+  const receiver = new TransferReceiver();
   assert.equal(receiver.add(parts[3]), 'added');
   assert.equal(receiver.add(parts[3]), 'duplicate');
   assert.equal(receiver.missingRanges(), `1-3, 5-${parts.length}`);
@@ -131,9 +132,9 @@ test('mode lengkap mempertahankan byte gambar di ZIP pengirim dan hasil pindai',
 
   const { project, skipped } = await collectProject(fixtures, { includeAll: true });
   assert.deepEqual(skipped, { git: 1, ignored: 1, binary: 0, symlink: 1 });
-  const transfer = await prepareTransfer(await encodeProjectFiles(project));
-  const receiver = new Receiver();
-  for (let index = 0; index < transfer.total; index++) receiver.add(encodePart(transfer, index));
+  const transfer = await prepareOpticalTransfer(project, 1);
+  const receiver = new TransferReceiver();
+  for (const index of playbackOrder(transfer)) receiver.add(encodeOpticalFrame(transfer, index));
 
   for (const source of [project, await receiver.restore()]) {
     const zip = new ZipReader(new BlobReader(await createZip(source)), { useWebWorkers: false });
@@ -156,7 +157,7 @@ test('file lengkap yang melebihi batas QR tetap bisa masuk ZIP lokal', async () 
   const data = new Uint8Array(JSON_LIMIT);
   data.set([0xff, 0x20]);
   const { project } = await collectProject([file('besar.bin', data)], { includeAll: true });
-  await assert.rejects(encodeProjectFiles(project), /16 MiB/);
+  await assert.rejects(prepareOpticalTransfer(project, 1), /16 MiB/);
   const zip = new ZipReader(new BlobReader(await createZip(project)), { useWebWorkers: false });
   try {
     const [entry] = await zip.getEntries();
@@ -165,6 +166,40 @@ test('file lengkap yang melebihi batas QR tetap bisa masuk ZIP lokal', async () 
   } finally {
     await zip.close();
   }
+});
+
+test('1 MiB pulih dalam satu putaran cepat dengan QR hilang dan CRC rusak', async () => {
+  const original = randomBytes(1024 * 1024);
+  const transfer = await prepareOpticalTransfer({ root: 'proyek', files: [
+    { path: 'foto.bin', blob: new Blob([original]) },
+    { path: 'README.txt', text: '\ufeffHalo\r\n' },
+  ] }, 1);
+  const order = playbackOrder(transfer);
+  const damaged = encodeOpticalFrame(transfer, order[0]);
+  damaged[damaged.length - 1] ^= 1;
+  assert.equal(order.length, transfer.frameCount);
+  assert.equal(new Set(order).size, order.length);
+  assert.ok(order.length / QR_PROFILES[1].speed < 50);
+
+  const receiver = new TransferReceiver();
+  assert.equal(receiver.add(damaged), 'invalid');
+  assert.equal(receiver.total, 0);
+  for (const [position, index] of order.entries()) {
+    if (position % 8 !== 0 && (position < 38 || position >= 50)) receiver.add(encodeOpticalFrame(transfer, index));
+  }
+  assert.equal(receiver.missingRanges(), '');
+  const restored = await receiver.restore();
+  assert.deepEqual(Buffer.from(await restored.files[0].blob.arrayBuffer()), original);
+  assert.deepEqual(new Uint8Array(await restored.files[1].blob.arrayBuffer()), encodeUtf8('\ufeffHalo\r\n'));
+
+  const replay = new TransferReceiver();
+  for (const index of order) {
+    if (index >= 9) replay.add(encodeOpticalFrame(transfer, index));
+  }
+  assert.equal(replay.missingRanges(), '1-9');
+  replay.add(encodeOpticalFrame(transfer, 0));
+  assert.ok(replay.complete);
+  assert.deepEqual(Buffer.from(await (await replay.restore()).files[0].blob.arrayBuffer()), original);
 });
 
 function encodedTransfer(gzip, digest = createHash('sha256').update(gzip).digest()) {
@@ -195,8 +230,7 @@ test('batas transfer dan hasil dekompresi, SHA-256, serta validasi path', async 
   assert.equal(decodePart(oversizedHeader), null);
 });
 
-test('QR byte mode mempertahankan semua nilai byte melalui gambar', () => {
-  const bytes = Uint8Array.from({ length: HEADER_SIZE + PART_SIZE }, (_, index) => (index * 31) & 255);
+test('pemindai WebAssembly membaca QR padat dan pemindai cadangan membaca QR lama', async () => {
   const canvas = {
     getContext() {
       const canvas = this;
@@ -208,13 +242,22 @@ test('QR byte mode mempertahankan semua nilai byte melalui gambar', () => {
           for (let row = y; row < y + height; row++) {
             const start = (row * canvas.width + x) * 4;
             canvas.data.fill(shade, start, start + width * 4);
+            for (let alpha = start + 3; alpha < start + width * 4; alpha += 4) canvas.data[alpha] = 255;
           }
         }
       };
     }
   };
+  const bytes = Uint8Array.from({ length: HEADER_SIZE + PART_SIZE }, (_, index) => (index * 31) & 255);
   drawMatrix(canvas, createMatrix(bytes), 5);
   assert.deepEqual(decodeImage(canvas), bytes);
+
+  canvas.data = undefined;
+  const dense = Uint8Array.from({ length: 47 + QR_PROFILES[1].partSize }, (_, index) => (index * 31) & 255);
+  drawMatrix(canvas, createMatrix(dense, undefined, QR_PROFILES[1].correction), 3);
+  const wasm = await readFile(new URL(import.meta.resolve('zxing-wasm/reader/zxing_reader.wasm')));
+  const decode = await createDecoder(wasm);
+  assert.deepEqual(await decode(canvas), dense);
 });
 
 test('rentang penggunaan ulang dinormalisasi dan divalidasi', () => {
@@ -244,7 +287,10 @@ test('ekspor folder memakai path apa adanya dan menolak root yang sudah ada', as
       if (!create) throw new DOMException('', 'NotFoundError');
       return {
         async createWritable() {
-          return { write: (bytes) => writeFile(join(fullPath, name), bytes), close: async () => {} };
+          return {
+            write: async (data) => writeFile(join(fullPath, name), data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data),
+            close: async () => {},
+          };
         }
       };
     }
@@ -253,10 +299,12 @@ test('ekspor folder memakai path apa adanya dan menolak root yang sudah ada', as
     const project = { root: 'proyek', files: [
       { path: 'src/a.txt', text: '\ufeffisi\r\n' },
       { path: 'img/logo.png', base64: 'AP8=' },
+      { path: 'img/banner.png', blob: new Blob([Uint8Array.of(255, 0)]) },
     ] };
     await saveProject(project, createHandle(root));
     assert.deepEqual(new Uint8Array(await readFile(join(root, 'proyek/src/a.txt'))), encodeUtf8(project.files[0].text));
     assert.deepEqual(new Uint8Array(await readFile(join(root, 'proyek/img/logo.png'))), Uint8Array.of(0, 255));
+    assert.deepEqual(new Uint8Array(await readFile(join(root, 'proyek/img/banner.png'))), Uint8Array.of(255, 0));
     const existingDestination = { getDirectoryHandle: async () => ({}) };
     await assert.rejects(saveProject(project, existingDestination), /Sudah ada/);
   } finally {

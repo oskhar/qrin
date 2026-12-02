@@ -30,7 +30,7 @@ function isBase64(value) {
     !/[^A-Za-z0-9+/]/.test(value.replace(/={1,2}$/, ''));
 }
 
-export function validateProject(project) {
+export function validateProjectPaths(project) {
   if (!project || typeof project !== 'object' || !Array.isArray(project.files) || !project.files.length) {
     throw new Error('Daftar file proyek tidak valid atau kosong.');
   }
@@ -41,11 +41,6 @@ export function validateProject(project) {
     if (!file || typeof file.path !== 'string') {
       throw new Error('Path atau isi file proyek tidak valid.');
     }
-    const { text, base64 } = file;
-    const validContent = base64 === undefined
-      ? typeof text === 'string' && !/[\u0000\uD800-\uDFFF]/u.test(text)
-      : text === undefined && isBase64(base64);
-    if (!validContent) throw new Error(`Isi file proyek tidak valid. ${file.path}`);
     const segments = file.path.split('/');
     segments.forEach(validateName);
     if (filePaths.has(file.path) || directories.has(file.path)) {
@@ -64,7 +59,18 @@ export function validateProject(project) {
   return project;
 }
 
-function sameBytes(first, second) {
+export function validateProject(project) {
+  validateProjectPaths(project);
+  for (const { path, text, base64 } of project.files) {
+    const validContent = base64 === undefined
+      ? typeof text === 'string' && !/[\u0000\uD800-\uDFFF]/u.test(text)
+      : text === undefined && isBase64(base64);
+    if (!validContent) throw new Error(`Isi file proyek tidak valid. ${path}`);
+  }
+  return project;
+}
+
+export function sameBytes(first, second) {
   return first.length === second.length && first.every((byte, index) => byte === second[index]);
 }
 
@@ -76,7 +82,7 @@ export function crc32(...chunks) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-async function sha256(bytes) {
+export async function sha256(bytes) {
   if (!globalThis.crypto?.subtle) {
     throw new Error('Verifikasi SHA-256 memerlukan browser modern. Coba buka halaman melalui localhost atau HTTPS.');
   }
@@ -110,12 +116,23 @@ export async function readLimited(stream, limit, message) {
   return bytes;
 }
 
+export async function compressProject(blob) {
+  if (blob.size > JSON_LIMIT) throw new Error('Data proyek melebihi batas 16 MiB sebelum kompresi.');
+  if (typeof CompressionStream !== 'function') throw new Error('Browser ini belum mendukung kompresi gzip.');
+  const stream = blob.stream().pipeThrough(new CompressionStream('gzip'));
+  return readLimited(stream, GZIP_LIMIT, 'Data proyek melebihi batas 4 MiB setelah kompresi.');
+}
+
+export async function decompressProject(gzip, digest) {
+  if (!sameBytes(digest, await sha256(gzip))) throw new Error('Verifikasi SHA-256 gagal.');
+  if (typeof DecompressionStream !== 'function') throw new Error('Browser ini belum mendukung dekompresi gzip.');
+  const stream = new Blob([gzip]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return readLimited(stream, JSON_LIMIT, 'Data hasil dekompresi melebihi batas 16 MiB.');
+}
+
 export async function prepareTransfer(project) {
   const data = encodeUtf8(JSON.stringify(validateProject(project)));
-  if (data.length > JSON_LIMIT) throw new Error('Data proyek melebihi batas 16 MiB sebelum kompresi.');
-  if (typeof CompressionStream !== 'function') throw new Error('Browser ini belum mendukung kompresi gzip.');
-  const stream = new Blob([data]).stream().pipeThrough(new CompressionStream('gzip'));
-  const gzip = await readLimited(stream, GZIP_LIMIT, 'Data proyek melebihi batas 4 MiB setelah kompresi.');
+  const gzip = await compressProject(new Blob([data]));
   const digest = await sha256(gzip);
   return { gzip, digest, total: Math.ceil(gzip.length / PART_SIZE) };
 }
@@ -150,6 +167,21 @@ export function decodePart(bytes) {
   return { index, total, length, digest: bytes.subarray(16, 48), payload };
 }
 
+export function formatMissingRanges(total, parts) {
+  const ranges = [];
+  for (let start = 0; start < total;) {
+    if (parts.has(start)) {
+      start++;
+      continue;
+    }
+    let end = start;
+    while (end + 1 < total && !parts.has(end + 1)) end++;
+    ranges.push(start === end ? String(start + 1) : `${start + 1}-${end + 1}`);
+    start = end + 1;
+  }
+  return ranges.join(', ');
+}
+
 export class Receiver {
   transfer = null;
   parts = new Map();
@@ -178,18 +210,7 @@ export class Receiver {
   get complete() { return this.total > 0 && this.count === this.total; }
 
   missingRanges() {
-    const ranges = [];
-    for (let start = 0; start < this.total;) {
-      if (this.parts.has(start)) {
-        start++;
-        continue;
-      }
-      let end = start;
-      while (end + 1 < this.total && !this.parts.has(end + 1)) end++;
-      ranges.push(start === end ? String(start + 1) : `${start + 1}-${end + 1}`);
-      start = end + 1;
-    }
-    return ranges.join(', ');
+    return formatMissingRanges(this.total, this.parts);
   }
 
   async restore() {
@@ -197,10 +218,7 @@ export class Receiver {
     const { length, digest } = this.transfer;
     const gzip = new Uint8Array(length);
     for (const [index, payload] of this.parts) gzip.set(payload, index * PART_SIZE);
-    if (!sameBytes(digest, await sha256(gzip))) throw new Error('Verifikasi SHA-256 gagal.');
-    if (typeof DecompressionStream !== 'function') throw new Error('Browser ini belum mendukung dekompresi gzip.');
-    const stream = new Blob([gzip]).stream().pipeThrough(new DecompressionStream('gzip'));
-    const data = await readLimited(stream, JSON_LIMIT, 'Data hasil dekompresi melebihi batas 16 MiB.');
+    const data = await decompressProject(gzip, digest);
     return validateProject(JSON.parse(decodeUtf8(data)));
   }
 }

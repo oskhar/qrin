@@ -55,15 +55,24 @@
         <dl id="summary" class="metrics" hidden>
           <div><dt>File</dt><dd id="file-count">—</dd></div>
           <div><dt>Data gzip</dt><dd id="size">—</dd></div>
-          <div><dt>Jumlah QR</dt><dd id="total">—</dd></div>
+          <div><dt>QR per putaran</dt><dd id="total">—</dd></div>
           <div><dt>Satu putaran</dt><dd id="duration">—</dd></div>
         </dl>
         <p id="skipped" class="muted small" hidden></p>
 
         <div class="settings">
-          <label for="speed">Kecepatan tayang <output id="speed-value" for="speed">3 QR/detik</output></label>
-          <input id="speed" type="range" min="1" max="5" value="3">
-          <button class="primary" id="play" type="button" disabled>Mulai tayang</button>
+          <label for="qr-profile">Kepadatan QR</label>
+          <select id="qr-profile" aria-describedby="profile-help">
+            <option value="1" selected>Cepat</option>
+            <option value="0">Lebih mudah dipindai</option>
+          </select>
+          <p id="profile-help" class="muted small">Pilih layar penuh agar QR padat terlihat jelas. Reset penerima jika mengganti kepadatan saat transfer.</p>
+          <label for="speed">Kecepatan tayang <output id="speed-value" for="speed">12 QR/detik</output></label>
+          <input id="speed" type="range" min="1" max="15" value="12">
+          <div class="button-row">
+            <button class="primary" id="play" type="button" disabled>Mulai tayang</button>
+            <button id="fullscreen" type="button" disabled>Layar penuh</button>
+          </div>
         </div>
         <form class="replay" id="replay">
           <label for="ranges">Tayang ulang bagian tertentu</label>

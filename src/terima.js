@@ -1,5 +1,6 @@
-import { Receiver } from './protocol.js';
-import { decodeImage } from './qr-decoder.js';
+import wasmBinary from 'zxing-wasm/reader/zxing_reader.wasm';
+import { TransferReceiver } from './optical.js';
+import { createDecoder, decodeImage } from './qr-decoder.js';
 import { createZip, saveProject } from './export.js';
 import { byId, count, downloadBlob, showMessage } from './ui.js';
 
@@ -8,11 +9,14 @@ const scan = byId('scan');
 const reset = byId('reset');
 const missing = byId('missing');
 const save = byId('save');
+const guide = byId('guide');
 const capture = document.createElement('canvas');
 const context = capture.getContext('2d', { willReadFrequently: true });
 const supportsFolderWriting = typeof window.showDirectoryPicker === 'function';
+const supportsVideoFrames = typeof video.requestVideoFrameCallback === 'function';
+const decoder = createDecoder(wasmBinary).catch(() => decodeImage);
 
-let receiver = new Receiver();
+let receiver = new TransferReceiver();
 let project;
 let phase = 'idle';
 let stream;
@@ -40,13 +44,14 @@ function setPhase(value) {
 }
 
 function stopCamera() {
-  cancelAnimationFrame(frame);
+  if (supportsVideoFrames) video.cancelVideoFrameCallback(frame);
+  else cancelAnimationFrame(frame);
   stream?.getTracks().forEach((track) => track.stop());
   stream = undefined;
   video.pause();
   video.srcObject = null;
   video.hidden = true;
-  byId('guide').hidden = true;
+  guide.hidden = true;
   byId('placeholder').hidden = false;
 }
 
@@ -65,7 +70,7 @@ function updateProgress() {
 function resetTransfer() {
   session++;
   stopCamera();
-  receiver = new Receiver();
+  receiver = new TransferReceiver();
   project = undefined;
   byId('export').hidden = true;
   byId('files').replaceChildren();
@@ -73,6 +78,15 @@ function resetTransfer() {
   setPhase('idle');
   showMessage();
 }
+
+function resizeGuide() {
+  if (!video.videoWidth || !video.videoHeight) return;
+  const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
+  guide.style.width = `${0.9 * scale * Math.min(video.videoWidth, video.videoHeight)}px`;
+}
+
+video.addEventListener('resize', resizeGuide);
+new ResizeObserver(resizeGuide).observe(video);
 
 function cameraError(error) {
   switch (error.name) {
@@ -97,9 +111,13 @@ async function startCamera() {
   setPhase('opening');
   showMessage();
   try {
+    const decode = await decoder;
+    if (current !== session) return;
     const selected = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      video: {
+        facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 },
+      },
     });
     if (current !== session) {
       selected.getTracks().forEach((track) => track.stop());
@@ -110,7 +128,8 @@ async function startCamera() {
     await video.play();
     if (current !== session) return;
     video.hidden = false;
-    byId('guide').hidden = false;
+    guide.hidden = false;
+    resizeGuide();
     byId('placeholder').hidden = true;
     setPhase('scanning');
     for (const track of stream.getVideoTracks()) {
@@ -121,7 +140,7 @@ async function startCamera() {
         showMessage('Kamera terputus. Pilih Lanjut pindai untuk menghubungkannya kembali.', true);
       }, { once: true });
     }
-    scanFrames(current);
+    scanFrames(current, decode);
   } catch (error) {
     if (current !== session) return;
     stopCamera();
@@ -130,27 +149,42 @@ async function startCamera() {
   }
 }
 
-function scanFrames(current) {
-  let lastScan = -Infinity;
+function scanFrames(current, decode) {
   let lastVideoTime = -1;
-  function next(timestamp) {
+  let misses = 0;
+
+  function schedule() {
+    if (supportsVideoFrames) frame = video.requestVideoFrameCallback(next);
+    else frame = requestAnimationFrame(next);
+  }
+
+  async function next() {
     if (current !== session || phase !== 'scanning') return;
-    if (timestamp - lastScan >= 70 && video.readyState >= 2 && video.currentTime !== lastVideoTime && video.videoWidth) {
-      lastScan = timestamp;
+    if (video.readyState >= 2 && video.videoWidth && (supportsVideoFrames || video.currentTime !== lastVideoTime)) {
       lastVideoTime = video.currentTime;
       try {
-        const scale = Math.min(1, 1000 / Math.max(video.videoWidth, video.videoHeight));
-        const width = Math.round(video.videoWidth * scale);
-        const height = Math.round(video.videoHeight * scale);
+        const { videoWidth, videoHeight } = video;
+        const fullFrame = misses >= 8 && misses % 3 === 2;
+        const side = Math.min(videoWidth, videoHeight);
+        const sourceWidth = fullFrame ? videoWidth : side;
+        const sourceHeight = fullFrame ? videoHeight : side;
+        const scale = Math.min(1, (fullFrame ? 1440 : 1000) / Math.max(sourceWidth, sourceHeight));
+        const width = Math.round(sourceWidth * scale);
+        const height = Math.round(sourceHeight * scale);
         if (capture.width !== width || capture.height !== height) {
           capture.width = width;
           capture.height = height;
         }
-        context.drawImage(video, 0, 0, width, height);
-        const bytes = decodeImage(context.getImageData(0, 0, width, height));
+        const x = (videoWidth - sourceWidth) / 2;
+        const y = (videoHeight - sourceHeight) / 2;
+        context.drawImage(video, x, y, sourceWidth, sourceHeight, 0, 0, width, height);
+        const bytes = await decode(context.getImageData(0, 0, width, height));
+        if (current !== session || phase !== 'scanning') return;
         if (bytes) {
+          const before = receiver.count;
           const result = receiver.add(bytes);
-          if (result === 'added' || result === 'conflict') {
+          misses = result === 'invalid' ? misses + 1 : 0;
+          if (receiver.count !== before || result === 'conflict') {
             updateProgress();
             showMessage(result === 'conflict' ? 'Dua QR berbeda memakai nomor bagian yang sama. Bagian itu akan dipindai ulang.' : '');
           }
@@ -158,17 +192,20 @@ function scanFrames(current) {
             void verifyTransfer(current);
             return;
           }
+        } else {
+          misses++;
         }
       } catch (error) {
+        if (current !== session || phase !== 'scanning') return;
         stopCamera();
         setPhase('paused');
         showMessage(`Pemindaian dijeda. ${error.message}`, true);
         return;
       }
     }
-    frame = requestAnimationFrame(next);
+    schedule();
   }
-  frame = requestAnimationFrame(next);
+  schedule();
 }
 
 async function verifyTransfer(current) {

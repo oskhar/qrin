@@ -58,7 +58,7 @@ export async function saveProject(project, destination) {
       const file = await parent.getFileHandle(filename, { create: true });
       const writable = await file.createWritable();
       try {
-        await writable.write(fileBytes(entry));
+        await writable.write(entry.blob ?? fileBytes(entry));
         await writable.close();
       } catch (error) {
         await writable.abort().catch(() => {});
