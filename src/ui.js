@@ -28,7 +28,9 @@ export function describeSize(bytes) {
 }
 
 export function describeDuration(seconds) {
-  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
   const remaining = seconds % 60;
-  return [minutes && `${minutes} mnt`, (remaining || !minutes) && `${remaining} dtk`].filter(Boolean).join(' ');
+  return [hours && `${hours} jam`, minutes && `${minutes} mnt`, (remaining || !hours && !minutes) && `${remaining} dtk`]
+    .filter(Boolean).join(' ');
 }

@@ -2,6 +2,7 @@ export const PART_SIZE = 512;
 export const HEADER_SIZE = 52;
 export const GZIP_LIMIT = 4 * 1024 * 1024;
 export const JSON_LIMIT = 16 * 1024 * 1024;
+export const PROJECT_FILE_LIMIT = 100 * 1024 * 1024;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -89,7 +90,7 @@ export async function sha256(bytes) {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
 }
 
-export async function readLimited(stream, limit, message) {
+async function readChunks(stream, limit, message) {
   const reader = stream.getReader();
   const chunks = [];
   let size = 0;
@@ -99,7 +100,7 @@ export async function readLimited(stream, limit, message) {
       if (done) break;
       size += value.length;
       if (size > limit) {
-        await reader.cancel();
+        await reader.cancel().catch(() => {});
         throw new Error(message);
       }
       chunks.push(value);
@@ -107,6 +108,11 @@ export async function readLimited(stream, limit, message) {
   } finally {
     reader.releaseLock();
   }
+  return { chunks, size };
+}
+
+async function readLimited(stream, limit, message) {
+  const { chunks, size } = await readChunks(stream, limit, message);
   const bytes = new Uint8Array(size);
   let offset = 0;
   for (const chunk of chunks) {
@@ -116,18 +122,40 @@ export async function readLimited(stream, limit, message) {
   return bytes;
 }
 
-export async function compressProject(blob) {
-  if (blob.size > JSON_LIMIT) throw new Error('Data proyek melebihi batas 16 MiB sebelum kompresi.');
+export async function compressProject(blob, { archiveLimit = JSON_LIMIT, gzipLimit = GZIP_LIMIT } = {}) {
+  if (blob.size > archiveLimit) {
+    throw new Error(`Data proyek melebihi batas ${Math.floor(archiveLimit / 1024 ** 2)} MiB sebelum kompresi.`);
+  }
   if (typeof CompressionStream !== 'function') throw new Error('Browser ini belum mendukung kompresi gzip.');
   const stream = blob.stream().pipeThrough(new CompressionStream('gzip'));
-  return readLimited(stream, GZIP_LIMIT, 'Data proyek melebihi batas 4 MiB setelah kompresi.');
+  return readLimited(stream, gzipLimit, `Data proyek melebihi batas ${Math.floor(gzipLimit / 1024 ** 2)} MiB setelah kompresi.`);
 }
 
-export async function decompressProject(gzip, digest) {
+async function verifiedGzipStream(gzip, digest) {
   if (!sameBytes(digest, await sha256(gzip))) throw new Error('Verifikasi SHA-256 gagal.');
   if (typeof DecompressionStream !== 'function') throw new Error('Browser ini belum mendukung dekompresi gzip.');
-  const stream = new Blob([gzip]).stream().pipeThrough(new DecompressionStream('gzip'));
+  let offset = 0;
+  const stream = new ReadableStream({
+    pull(controller) {
+      const chunk = gzip.subarray(offset, offset + 64 * 1024);
+      controller.enqueue(chunk);
+      offset += chunk.length;
+      if (offset === gzip.length) controller.close();
+    },
+  });
+  return stream.pipeThrough(new DecompressionStream('gzip'));
+}
+
+async function decompressProject(gzip, digest) {
+  const stream = await verifiedGzipStream(gzip, digest);
   return readLimited(stream, JSON_LIMIT, 'Data hasil dekompresi melebihi batas 16 MiB.');
+}
+
+export async function decompressArchive(gzip, digest, archiveLimit) {
+  const stream = await verifiedGzipStream(gzip, digest);
+  const message = `Data hasil dekompresi melebihi batas ${Math.floor(archiveLimit / 1024 ** 2)} MiB.`;
+  const { chunks } = await readChunks(stream, archiveLimit, message);
+  return new Blob(chunks);
 }
 
 export async function prepareTransfer(project) {

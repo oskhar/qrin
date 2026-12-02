@@ -19,10 +19,10 @@ Eksperimen ini melihat pengaruh laju tayang terhadap jumlah bingkai QR yang dapa
 - Sengaja lewatkan beberapa bingkai, kemudian tayangkan ulang nomor yang ditunjukkan pemindai.
 - Ulangi skenario pada laju berbeda dan bandingkan durasi sampai progres mencapai 100%.
 
-## Format transfer QRN2
+## Format transfer QRN2 dan QRN3
 
-- Gzip berisi panjang manifest 32-bit big-endian, manifest JSON UTF-8 dengan nama root, path, dan ukuran file, lalu byte file berurutan. Ukuran paket dibatasi 16 MiB sebelum kompresi dan 4 MiB setelah gzip.
-- Satu QR Byte Mode membawa header 47 byte dan satu potongan data. Header berisi `QRN2`, panjang gzip (4 byte), indeks bingkai (2 byte), profil (1 byte), SHA-256 gzip (32 byte), dan CRC-32 atas 43 byte awal header serta potongan data (4 byte). Semua bilangan multibyte memakai big-endian. Profil 0 membawa 1.024 byte dengan koreksi QR tingkat M. Profil 1 membawa 2.752 byte dengan tingkat L.
+- Gzip berisi panjang manifest 32-bit big-endian, manifest JSON UTF-8 dengan nama root, path, dan ukuran file, lalu byte file berurutan. QRN2 dipakai jika paket muat dalam 16 MiB sebelum kompresi dan 4 MiB setelah gzip. QRN3 mendukung total isi file 100 MiB, manifest 16 MiB, dan tambahan 1 MiB untuk overhead kompresi.
+- Satu QR Byte Mode membawa header 47 byte pada QRN2 dan 49 byte pada QRN3. Header berisi penanda format (4 byte), panjang gzip (4 byte), indeks bingkai (2 byte pada QRN2 atau 4 byte pada QRN3), profil (1 byte), SHA-256 gzip (32 byte), dan CRC-32 atas header sebelum CRC serta potongan data (4 byte). Semua bilangan multibyte memakai big-endian. Profil 0 membawa 1.024 byte dengan koreksi QR tingkat M. Profil 1 membawa 2.752 byte dengan tingkat L.
 - Data dibagi dalam kelompok sampai 16 potongan. Setiap kelompok mendapat satu QR paritas per dua potongan data, dibulatkan ke atas, kecuali transfer satu potongan yang langsung ditayangkan berulang. Paritas Reed–Solomon memakai matriks Cauchy di GF(256), sehingga penerima dapat memulihkan kelompok ketika sudah membaca sejumlah bingkai unik yang setara dengan jumlah potongan datanya. Penayang menyelingi kelompok untuk menyebarkan kehilangan beruntun.
 - Penerima memverifikasi SHA-256 sebelum mengekspor file dan dapat membaca juga format QRN1. Daftar tayang ulang selalu merujuk pada nomor potongan data mulai dari 1.
 

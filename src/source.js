@@ -1,5 +1,5 @@
 import ignore from 'ignore';
-import { decodeUtf8, encodeUtf8, isGitMetadata, JSON_LIMIT, validateName } from './protocol.js';
+import { decodeUtf8, encodeUtf8, isGitMetadata, JSON_LIMIT, PROJECT_FILE_LIMIT, validateName } from './protocol.js';
 
 function directory() {
   return { files: new Map(), directories: new Map(), fileCount: 0 };
@@ -113,27 +113,29 @@ export async function collectProject(selection, { includeAll = false } = {}) {
         files.push({ path, blob: file });
         continue;
       }
+      let entry = { path, blob: file };
       if (file.size > JSON_LIMIT) {
-        if (await isLargeFileText(file, path)) {
-          throw new Error(`${path} melebihi batas 16 MiB sebelum kompresi.`);
+        if (!await isLargeFileText(file, path)) {
+          skipped.binary++;
+          continue;
         }
-        skipped.binary++;
-        continue;
+      } else {
+        const bytes = await readFile(file, path);
+        let text;
+        try {
+          if (!bytes.includes(0)) text = decodeUtf8(bytes);
+        } catch {
+          // File yang gagal didekode diperlakukan sebagai data nonteks.
+        }
+        if (text === undefined) {
+          skipped.binary++;
+          continue;
+        }
+        entry = { path, text };
       }
-      const bytes = await readFile(file, path);
-      let text;
-      try {
-        if (!bytes.includes(0)) text = decodeUtf8(bytes);
-      } catch {
-        // File yang gagal didekode diperlakukan sebagai data nonteks.
-      }
-      if (text === undefined) {
-        skipped.binary++;
-        continue;
-      }
-      textSize += bytes.length;
-      if (textSize > JSON_LIMIT) throw new Error('Data proyek melebihi batas 16 MiB sebelum kompresi.');
-      files.push({ path, text });
+      textSize += file.size;
+      if (textSize > PROJECT_FILE_LIMIT) throw new Error('Total ukuran file melebihi batas 100 MiB untuk transfer QR.');
+      files.push(entry);
     }
     for (const [name, child] of node.directories) {
       const path = `${prefix}${name}/`;

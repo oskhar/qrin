@@ -12,7 +12,7 @@ QRin Lab adalah eksperimen browser untuk mengamati bagaimana kamera membaca QR y
 ## Mode pengiriman
 
 - **Teks saja** mengirim file teks UTF-8 melalui QR.
-- **Lengkap + unduh ZIP** menyertakan gambar dan file biner lain. Unduh proyek langsung dari [kr.html](kr.html), atau kirim via QR ke [tr.html](tr.html) lalu unduh di perangkat penerima. ZIP di pengirim tetap tersedia jika data melebihi batas QR (16 MiB sebelum kompresi dan 4 MiB setelah gzip).
+- **Lengkap + unduh ZIP** menyertakan gambar dan file biner lain. Unduh proyek langsung dari [kr.html](kr.html), atau kirim via QR ke [tr.html](tr.html) lalu unduh di perangkat penerima. ZIP di pengirim tetap tersedia jika total isi file melebihi batas transfer QR sebesar 100 MiB.
 
 Kedua mode menerapkan aturan `.gitignore` dan mempertahankan struktur folder proyek.
 
@@ -20,7 +20,7 @@ Kedua mode menerapkan aturan `.gitignore` dan mempertahankan struktur folder pro
 
 Kepadatan **Cepat** membawa hingga 2.752 byte per QR pada 12 QR/detik. Paket 1 MiB yang sulit dikompresi memerlukan sekitar 573 QR, termasuk QR cadangan, atau sekitar 48 detik per putaran. Penerima bisa selesai lebih awal setelah semua data dipulihkan. Jika kode padat sulit terbaca di kamera, coba layar penuh, turunkan laju, atau pilih **Lebih mudah dipindai** dan reset sesi penerima.
 
-Kedua HTML menyertakan semua dependensi untuk memindahkan data satu arah melalui layar dan kamera secara offline. Penerima terbaru juga bisa membaca QR dari pengirim versi lama.
+Untuk transfer hingga 100 MiB, gunakan kedua HTML versi terbaru. Untuk 100 MiB data yang sulit dikompresi, satu putaran mode **Cepat** memerlukan sekitar 1 jam 20 menit. Kedua HTML menyertakan semua dependensi untuk memindahkan data satu arah melalui layar dan kamera secara offline. Penerima terbaru juga bisa membaca QR dari pengirim versi lama.
 
 ## Pengembangan
 

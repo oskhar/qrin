@@ -22,6 +22,7 @@ let phase = 'idle';
 let stream;
 let frame;
 let session = 0;
+let lastRangesUpdate = -Infinity;
 
 const phaseLabels = {
   idle: ['Nonaktif', 'Mulai pindai', 'Pratinjau kamera muncul saat pemindaian dimulai.'],
@@ -41,6 +42,7 @@ function setPhase(value) {
   scan.textContent = buttonLabel;
   scan.disabled = ['opening', 'verifying', 'done'].includes(value);
   reset.disabled = value === 'idle' && receiver.count === 0;
+  if (value === 'paused') updateMissing();
 }
 
 function stopCamera() {
@@ -57,14 +59,21 @@ function stopCamera() {
 
 function updateProgress() {
   const { count: received, total } = receiver;
-  const pending = receiver.missingRanges();
   byId('progress').max = total || 1;
   byId('progress').value = received;
   byId('progress-text').textContent = total ? `${count(received)} dari ${count(total)} bagian` : 'Menunggu QR pertama';
   byId('percent').textContent = total ? `${Math.floor(received / total * 100)}%` : '0%';
-  missing.value = pending;
+  if (received <= 1 || received === total || performance.now() - lastRangesUpdate >= 1000) updateMissing();
+}
+
+function updateMissing() {
+  const pending = receiver.missingRanges();
+  lastRangesUpdate = performance.now();
   byId('missing-box').hidden = !pending;
-  byId('copy').textContent = 'Salin';
+  if (missing.value !== pending) {
+    missing.value = pending;
+    byId('copy').textContent = 'Salin';
+  }
 }
 
 function resetTransfer() {
@@ -182,9 +191,10 @@ function scanFrames(current, decode) {
         if (current !== session || phase !== 'scanning') return;
         if (bytes) {
           const before = receiver.count;
+          const previousTotal = receiver.total;
           const result = receiver.add(bytes);
           misses = result === 'invalid' ? misses + 1 : 0;
-          if (receiver.count !== before || result === 'conflict') {
+          if (receiver.count !== before || receiver.total !== previousTotal || result === 'conflict') {
             updateProgress();
             showMessage(result === 'conflict' ? 'Dua QR berbeda memakai nomor bagian yang sama. Bagian itu akan dipindai ulang.' : '');
           }
@@ -258,6 +268,7 @@ window.addEventListener('pagehide', () => {
 });
 
 byId('copy').addEventListener('click', async () => {
+  updateMissing();
   try {
     await navigator.clipboard.writeText(missing.value);
     byId('copy').textContent = 'Disalin';

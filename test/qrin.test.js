@@ -9,7 +9,7 @@ import { gzipSync } from 'node:zlib';
 import { BlobReader, Uint8ArrayWriter, ZipReader } from '@zip.js/zip.js/lib/zip-core-native.js';
 import {
   crc32, decodePart, decodeUtf8, encodePart, encodeUtf8, GZIP_LIMIT, HEADER_SIZE, JSON_LIMIT,
-  PART_SIZE, prepareTransfer, Receiver, validateProject
+  PART_SIZE, prepareTransfer, PROJECT_FILE_LIMIT, Receiver, validateProject
 } from '../src/protocol.js';
 import { encodeOpticalFrame, playbackOrder, prepareOpticalTransfer, QR_PROFILES, TransferReceiver } from '../src/optical.js';
 import { collectProject } from '../src/source.js';
@@ -154,18 +154,42 @@ test('mode lengkap mempertahankan byte gambar di ZIP pengirim dan hasil pindai',
 });
 
 test('file lengkap yang melebihi batas QR tetap bisa masuk ZIP lokal', async () => {
-  const data = new Uint8Array(JSON_LIMIT);
-  data.set([0xff, 0x20]);
-  const { project } = await collectProject([file('besar.bin', data)], { includeAll: true });
-  await assert.rejects(prepareOpticalTransfer(project, 1), /16 MiB/);
+  const chunk = new Blob([new Uint8Array(1024 * 1024)]);
+  const contents = new Blob([...Array(PROJECT_FILE_LIMIT / chunk.size).fill(chunk), Uint8Array.of(255)]);
+  const { project } = await collectProject([file('besar.bin', contents)], { includeAll: true });
+  await assert.rejects(prepareOpticalTransfer(project, 1), /100 MiB/);
   const zip = new ZipReader(new BlobReader(await createZip(project)), { useWebWorkers: false });
   try {
     const [entry] = await zip.getEntries();
     assert.equal(entry.filename, 'proyek/besar.bin');
-    assert.deepEqual(await entry.getData(new Uint8ArrayWriter()), data);
+    assert.equal(entry.uncompressedSize, contents.size);
   } finally {
     await zip.close();
   }
+});
+
+test('QRN3 menerima tepat 100 MiB dan nomor bingkai di atas 65535', async () => {
+  const chunk = new Blob(['x'.repeat(1024 * 1024)]);
+  const contents = new Blob(Array(PROJECT_FILE_LIMIT / chunk.size).fill(chunk));
+  const { project } = await collectProject([file('besar.txt', contents)]);
+  const transfer = await prepareOpticalTransfer(project, 0);
+  assert.equal(decodeUtf8(encodeOpticalFrame(transfer, 0).subarray(0, 4)), 'QRN3');
+  const receiver = new TransferReceiver();
+  for (const index of playbackOrder(transfer)) receiver.add(encodeOpticalFrame(transfer, index));
+  const [restored] = (await receiver.restore()).files;
+  assert.equal(restored.path, 'besar.txt');
+  assert.equal(restored.blob.size, PROJECT_FILE_LIMIT);
+  assert.equal(await restored.blob.slice(-8).text(), 'xxxxxxxx');
+
+  const largeIndex = 65536;
+  const length = (largeIndex + 1) * transfer.partSize;
+  const wideFrame = encodeOpticalFrame({
+    ...transfer, length, gzip: new Uint8Array(length), total: largeIndex + 1,
+    frameCount: largeIndex + 1 + Math.ceil((largeIndex + 1) / 2),
+  }, largeIndex);
+  const wideReceiver = new TransferReceiver();
+  assert.equal(wideReceiver.add(wideFrame), 'added');
+  assert.equal(wideReceiver.missingRanges(), '1-65536');
 });
 
 test('1 MiB pulih dalam satu putaran cepat dengan QR hilang dan CRC rusak', async () => {

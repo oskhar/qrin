@@ -29,12 +29,10 @@ function addScaled(target, source, factor) {
   for (let index = 0; index < source.length; index++) target[index] ^= row[source[index]];
 }
 
-export function createParity(data, parityCount, size) {
-  return Array.from({ length: parityCount }, (_, parity) => {
-    const result = new Uint8Array(size);
-    data.forEach((shard, index) => addScaled(result, shard, coefficient(parity, index)));
-    return result;
-  });
+export function createParityShard(data, parity, size) {
+  const result = new Uint8Array(size);
+  data.forEach((shard, index) => addScaled(result, shard, coefficient(parity, index)));
+  return result;
 }
 
 export function recoverData(data, checks) {
