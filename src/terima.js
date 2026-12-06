@@ -1,13 +1,18 @@
 import wasmBinary from 'zxing-wasm/reader/zxing_reader.wasm';
 import { TransferReceiver } from './optical.js';
 import { createDecoder, decodeImage } from './qr-decoder.js';
+import { createMatrix, drawMatrix } from './qr-encoder.js';
+import { encodeReplayRequest } from './replay-qr.js';
 import { createZip, saveProject } from './export.js';
-import { byId, count, downloadBlob, showMessage } from './ui.js';
+import { byId, cameraError, count, downloadBlob, showMessage } from './ui.js';
 
 const video = byId('video');
 const scan = byId('scan');
 const reset = byId('reset');
 const missing = byId('missing');
+const showReplayQr = byId('show-replay-qr');
+const replayRequest = byId('replay-request');
+const replayQr = byId('replay-qr');
 const save = byId('save');
 const guide = byId('guide');
 const capture = document.createElement('canvas');
@@ -23,6 +28,7 @@ let stream;
 let frame;
 let session = 0;
 let lastRangesUpdate = -Infinity;
+let rangesTimer;
 
 const phaseLabels = {
   idle: ['Nonaktif', 'Mulai pindai', 'Pratinjau kamera muncul saat pemindaian dimulai.'],
@@ -63,18 +69,49 @@ function updateProgress() {
   byId('progress').value = received;
   byId('progress-text').textContent = total ? `${count(received)} dari ${count(total)} bagian` : 'Menunggu QR pertama';
   byId('percent').textContent = total ? `${Math.floor(received / total * 100)}%` : '0%';
-  if (received <= 1 || received === total || performance.now() - lastRangesUpdate >= 1000) updateMissing();
+  const delay = 1000 - (performance.now() - lastRangesUpdate);
+  if (received <= 1 || received === total || delay <= 0) updateMissing();
+  else rangesTimer ??= setTimeout(updateMissing, delay);
 }
 
 function updateMissing() {
+  clearTimeout(rangesTimer);
+  rangesTimer = undefined;
   const pending = receiver.missingRanges();
   lastRangesUpdate = performance.now();
   byId('missing-box').hidden = !pending;
   if (missing.value !== pending) {
     missing.value = pending;
     byId('copy').textContent = 'Salin';
+    if (!pending) setReplayQrVisible(false);
+    else if (!replayRequest.hidden) drawReplayQr();
   }
 }
+
+function drawReplayQr() {
+  const help = byId('replay-request-help');
+  try {
+    drawMatrix(replayQr, createMatrix(encodeReplayRequest(receiver.identity, missing.value)), 1);
+    replayQr.hidden = false;
+    help.textContent = 'Di pengirim, pilih Pindai QR daftar bagian dan arahkan kamera ke QR ini.';
+  } catch {
+    replayQr.hidden = true;
+    help.textContent = 'Daftar terlalu panjang untuk satu QR. Lanjutkan pemindaian atau salin daftar ini.';
+  }
+}
+
+function setReplayQrVisible(visible) {
+  replayRequest.hidden = !visible;
+  showReplayQr.setAttribute('aria-expanded', String(visible));
+  showReplayQr.textContent = visible ? 'Sembunyikan QR' : 'Tampilkan QR';
+  if (visible) drawReplayQr();
+}
+
+showReplayQr.addEventListener('click', () => {
+  const wasHidden = replayRequest.hidden;
+  updateMissing();
+  setReplayQrVisible(wasHidden && Boolean(missing.value));
+});
 
 function resetTransfer() {
   session++;
@@ -96,20 +133,6 @@ function resizeGuide() {
 
 video.addEventListener('resize', resizeGuide);
 new ResizeObserver(resizeGuide).observe(video);
-
-function cameraError(error) {
-  switch (error.name) {
-    case 'NotAllowedError':
-    case 'SecurityError':
-      return 'Izin kamera ditolak. Izinkan kamera lewat pengaturan situs di browser, lalu pilih Mulai pindai lagi.';
-    case 'NotFoundError':
-      return 'Tidak ada kamera yang tersedia. Hubungkan atau aktifkan kamera, lalu coba lagi.';
-    case 'NotReadableError':
-      return 'Kamera tidak bisa dibuka. Tutup aplikasi lain yang memakai kamera, lalu coba lagi.';
-    default:
-      return `Gagal membuka kamera. ${error.message}`;
-  }
-}
 
 async function startCamera() {
   if (!navigator.mediaDevices?.getUserMedia) {
@@ -154,7 +177,7 @@ async function startCamera() {
     if (current !== session) return;
     stopCamera();
     setPhase(receiver.total ? 'paused' : 'idle');
-    showMessage(cameraError(error), true);
+    showMessage(cameraError(error, 'Mulai pindai'), true);
   }
 }
 

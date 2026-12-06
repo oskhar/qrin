@@ -53,8 +53,12 @@
           <label for="missing">Bagian yang masih kurang</label>
           <textarea id="missing" readonly rows="3" spellcheck="false"></textarea>
           <div class="missing-foot">
-            <p class="muted small">Masukkan daftar ini di pengirim untuk menayangkan bagian yang terlewat.</p>
             <button id="copy" type="button">Salin</button>
+            <button id="show-replay-qr" type="button" aria-controls="replay-request" aria-expanded="false">Tampilkan QR</button>
+          </div>
+          <div class="replay-request" id="replay-request" hidden>
+            <canvas id="replay-qr" role="img" aria-label="QR daftar bagian yang masih kurang" hidden></canvas>
+            <p id="replay-request-help" class="muted small" aria-live="polite"></p>
           </div>
         </div>
         <div class="export" id="export" hidden>

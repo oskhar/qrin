@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; media-src blob:; base-uri 'none'; form-action 'none'">
   <title>QRin · Kirim proyek</title>
   <style><!-- STYLE --></style>
 </head>
@@ -80,7 +80,13 @@
             <input id="ranges" type="text" placeholder="Contoh 3, 8-12, 20" autocomplete="off" aria-describedby="replay-help" disabled>
             <button id="replay-button" type="submit" disabled>Putar ulang</button>
           </div>
-          <p id="replay-help" class="muted small">Masukkan nomor dari penerima. Kosongkan kolom untuk mengulang semua bagian.</p>
+          <p id="replay-help" class="muted small">Pindai QR daftar bagian dari penerima atau masukkan nomornya. Kosongkan kolom untuk mengulang semua bagian.</p>
+          <div class="button-row">
+            <button id="scan-replay-qr" type="button" aria-controls="replay-camera" aria-expanded="false" disabled>Pindai QR daftar bagian</button>
+          </div>
+          <div class="camera-stage" id="replay-camera" hidden>
+            <video aria-label="Pratinjau kamera untuk QR daftar bagian" playsinline muted></video>
+          </div>
         </form>
         <p id="status" role="status" class="message" hidden></p>
       </section>

@@ -230,6 +230,10 @@ export class TransferReceiver {
   get total() { return this.receiver?.total ?? 0; }
   get count() { return this.receiver?.count ?? 0; }
   get complete() { return this.total > 0 && this.count === this.total; }
+  get identity() {
+    const transfer = this.receiver?.transfer;
+    if (transfer) return { digest: transfer.digest, profile: transfer.profile };
+  }
 
   missingRanges() { return this.receiver?.missingRanges() ?? ''; }
   restore() { return this.receiver.restore(); }

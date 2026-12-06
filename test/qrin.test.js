@@ -17,6 +17,7 @@ import { createMatrix, drawMatrix } from '../src/qr-encoder.js';
 import { createDecoder, decodeImage } from '../src/qr-decoder.js';
 import { createZip, saveProject } from '../src/export.js';
 import { parseRanges } from '../src/ranges.js';
+import { decodeReplayRequest, encodeReplayRequest } from '../src/replay-qr.js';
 
 function file(path, data, type = '') {
   return Object.assign(new Blob([data], { type }), { webkitRelativePath: `proyek/${path}` });
@@ -287,6 +288,19 @@ test('pemindai WebAssembly membaca QR padat dan pemindai cadangan membaca QR lam
 test('rentang penggunaan ulang dinormalisasi dan divalidasi', () => {
   assert.deepEqual(parseRanges('3, 1-4, 8 10', 10), [0, 1, 2, 3, 7, 9]);
   for (const value of ['0', '1-20', '4-3', 'a', '1-']) assert.throws(() => parseRanges(value, 10));
+});
+
+test('QR tayang ulang membawa bagian yang terlewat dan hanya berlaku untuk transfer yang sama', async () => {
+  const project = { root: 'proyek', files: [{ path: 'a.bin', blob: new Blob([randomBytes(10000)]) }] };
+  const transfer = await prepareOpticalTransfer(project, 1);
+  const receiver = new TransferReceiver();
+  receiver.add(encodeOpticalFrame(transfer, 1));
+  const request = encodeReplayRequest(receiver.identity, receiver.missingRanges());
+  assert.equal(decodeReplayRequest(request, transfer), '1, 3-4');
+  assert.equal(decodeReplayRequest(encodeOpticalFrame(transfer, 0), transfer), null);
+  assert.throws(() => decodeReplayRequest(request, { ...transfer, profile: 0 }), /transfer lain/);
+  assert.throws(() => decodeReplayRequest(request, { ...transfer, digest: randomBytes(32) }), /transfer lain/);
+  assert.throws(() => decodeReplayRequest(encodeReplayRequest(transfer, '5'), transfer), /antara 1 dan 4/);
 });
 
 test('ekspor folder memakai path apa adanya dan menolak root yang sudah ada', async () => {

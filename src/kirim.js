@@ -1,9 +1,12 @@
+import wasmBinary from 'zxing-wasm/reader/zxing_reader.wasm';
 import { collectProject } from './source.js';
 import { encodeOpticalFrame, playbackOrder, prepareOpticalTransfer, QR_PROFILES } from './optical.js';
+import { createDecoder, decodeImage } from './qr-decoder.js';
 import { createMatrix, drawMatrix } from './qr-encoder.js';
 import { parseRanges } from './ranges.js';
+import { decodeReplayRequest } from './replay-qr.js';
 import { createZip } from './export.js';
-import { byId, count, describeDuration, describeSize, downloadBlob, showMessage } from './ui.js';
+import { byId, cameraError, count, describeDuration, describeSize, downloadBlob, showMessage } from './ui.js';
 
 const folderInput = byId('folder');
 const pick = byId('pick');
@@ -13,6 +16,12 @@ const play = byId('play');
 const speed = byId('speed');
 const profile = byId('qr-profile');
 const ranges = byId('ranges');
+const scanReplay = byId('scan-replay-qr');
+const replayScanLabel = scanReplay.textContent;
+const replayCamera = byId('replay-camera');
+const video = replayCamera.querySelector('video');
+const capture = document.createElement('canvas');
+const captureContext = capture.getContext('2d', { willReadFrequently: true });
 const stage = byId('qr-stage');
 const canvas = byId('qr');
 const fullscreen = byId('fullscreen');
@@ -28,6 +37,8 @@ let deadline;
 let matrix;
 let qrVersion;
 let displayedIndex = -1;
+let replayScan;
+let decoder;
 
 function setDisplayStatus(text) {
   byId('display-status').textContent = text;
@@ -37,6 +48,7 @@ function setTransferControls(enabled) {
   play.disabled = !enabled;
   fullscreen.disabled = !enabled;
   ranges.disabled = !enabled;
+  scanReplay.disabled = !enabled;
   byId('replay-button').disabled = !enabled;
 }
 
@@ -46,6 +58,7 @@ function stopTimer() {
 }
 
 function clearTransfer() {
+  stopReplayScan();
   stopTimer();
   zipProject = undefined;
   transfer = undefined;
@@ -65,6 +78,112 @@ function clearTransfer() {
   ranges.value = '';
   setTransferControls(false);
 }
+
+function stopReplayScan() {
+  if (!replayScan) return;
+  clearTimeout(replayScan.timer);
+  replayScan.stream?.getTracks().forEach((track) => track.stop());
+  replayScan = undefined;
+  video.pause();
+  video.srcObject = null;
+  replayCamera.hidden = true;
+  scanReplay.textContent = replayScanLabel;
+  scanReplay.setAttribute('aria-expanded', 'false');
+}
+
+function scanReplayFrame(current, decode) {
+  async function next() {
+    if (replayScan !== current) return;
+    try {
+      if (video.readyState >= 2 && video.videoWidth) {
+        const scale = Math.min(1, 1440 / Math.max(video.videoWidth, video.videoHeight));
+        const width = Math.round(video.videoWidth * scale);
+        const height = Math.round(video.videoHeight * scale);
+        if (capture.width !== width || capture.height !== height) {
+          capture.width = width;
+          capture.height = height;
+        }
+        captureContext.drawImage(video, 0, 0, width, height);
+        const bytes = await decode(captureContext.getImageData(0, 0, width, height));
+        if (replayScan !== current) return;
+        if (bytes) {
+          try {
+            const value = decodeReplayRequest(bytes, transfer);
+            if (value) {
+              ranges.value = value;
+              stopReplayScan();
+              showMessage('Daftar bagian diisi dari QR. Pilih Putar ulang untuk menayangkannya.');
+              ranges.focus();
+              return;
+            }
+            showMessage('Arahkan kamera ke QR daftar bagian yang ditampilkan penerima.');
+          } catch (error) {
+            showMessage(error.message, true);
+          }
+        }
+      }
+    } catch (error) {
+      if (replayScan !== current) return;
+      stopReplayScan();
+      showMessage(`Pemindaian gagal. ${error.message}`, true);
+      return;
+    }
+    current.timer = setTimeout(next, 100);
+  }
+  void next();
+}
+
+async function startReplayScan() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showMessage('Kamera tidak tersedia. Buka pengirim melalui HTTPS atau localhost di browser yang mendukung kamera.', true);
+    return;
+  }
+  const current = {};
+  replayScan = current;
+  scanReplay.textContent = 'Batalkan pindai';
+  showMessage('Menunggu akses kamera.');
+  try {
+    decoder ??= createDecoder(wasmBinary).catch(() => decodeImage);
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+    });
+    if (replayScan !== current) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    current.stream = stream;
+    for (const track of stream.getVideoTracks()) {
+      track.addEventListener('ended', () => {
+        if (replayScan !== current) return;
+        stopReplayScan();
+        showMessage('Kamera terputus. Pilih Pindai QR daftar bagian untuk menghubungkannya kembali.', true);
+      }, { once: true });
+    }
+    video.srcObject = stream;
+    await video.play();
+    const decode = await decoder;
+    if (replayScan !== current) return;
+    replayCamera.hidden = false;
+    scanReplay.setAttribute('aria-expanded', 'true');
+    showMessage('Arahkan kamera ke QR daftar bagian yang ditampilkan penerima.');
+    scanReplayFrame(current, decode);
+  } catch (error) {
+    if (replayScan !== current) return;
+    stopReplayScan();
+    showMessage(cameraError(error, replayScanLabel), true);
+  }
+}
+
+scanReplay.addEventListener('click', () => {
+  if (replayScan) {
+    stopReplayScan();
+    showMessage();
+  } else if (transfer) {
+    void startReplayScan();
+  }
+});
+window.addEventListener('pagehide', stopReplayScan);
 
 function updateSpeed() {
   byId('speed-value').textContent = `${speed.value} QR/detik`;
@@ -256,6 +375,7 @@ byId('replay').addEventListener('submit', (event) => {
     const indices = value
       ? parseRanges(value, transfer.total)
       : playbackOrder(transfer);
+    stopReplayScan();
     playback = { indices, targeted: Boolean(value) };
     position = 0;
     showMessage();
