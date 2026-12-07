@@ -14,6 +14,7 @@ const showReplayQr = byId('show-replay-qr');
 const replayRequest = byId('replay-request');
 const replayQr = byId('replay-qr');
 const save = byId('save');
+const textResult = byId('text-result');
 const guide = byId('guide');
 const capture = document.createElement('canvas');
 const context = capture.getContext('2d', { willReadFrequently: true });
@@ -23,6 +24,7 @@ const decoder = createDecoder(wasmBinary).catch(() => decodeImage);
 
 let receiver = new TransferReceiver();
 let project;
+let receivedText;
 let phase = 'idle';
 let stream;
 let frame;
@@ -118,6 +120,9 @@ function resetTransfer() {
   stopCamera();
   receiver = new TransferReceiver();
   project = undefined;
+  receivedText = undefined;
+  textResult.value = '';
+  byId('text-export').hidden = true;
   byId('export').hidden = true;
   byId('files').replaceChildren();
   updateProgress();
@@ -241,33 +246,44 @@ function scanFrames(current, decode) {
   schedule();
 }
 
+function showProject(restored) {
+  project = restored;
+  byId('project-name').textContent = restored.root;
+  byId('file-count').textContent = `${count(restored.files.length)} file siap disimpan.`;
+  const preview = restored.files.slice(0, 200).map(({ path }) => {
+    const item = document.createElement('li');
+    item.textContent = path;
+    return item;
+  });
+  byId('files').replaceChildren(...preview);
+  const note = byId('file-list-note');
+  note.hidden = restored.files.length <= preview.length;
+  note.textContent = `Daftar menampilkan ${count(preview.length)} file pertama. ZIP berisi semua file.`;
+  save.hidden = !supportsFolderWriting;
+  byId('export').hidden = false;
+}
+
 async function verifyTransfer(current) {
   stopCamera();
   setPhase('verifying');
-  showMessage('Memeriksa integritas dan menyusun kembali file…');
+  showMessage('Memeriksa integritas data…');
   try {
     const restored = await receiver.restore();
     if (current !== session) return;
-    project = restored;
-    byId('project-name').textContent = restored.root;
-    byId('file-count').textContent = `${count(restored.files.length)} file siap disimpan.`;
-    const preview = restored.files.slice(0, 200).map(({ path }) => {
-      const item = document.createElement('li');
-      item.textContent = path;
-      return item;
-    });
-    byId('files').replaceChildren(...preview);
-    const note = byId('file-list-note');
-    note.hidden = restored.files.length <= preview.length;
-    note.textContent = `Daftar menampilkan ${count(preview.length)} file pertama. ZIP berisi semua file.`;
-    save.hidden = !supportsFolderWriting;
-    byId('export').hidden = false;
     setPhase('done');
+    if (Array.isArray(restored.files)) {
+      showProject(restored);
+    } else {
+      receivedText = restored.text;
+      textResult.value = receivedText;
+      byId('text-export').hidden = false;
+      byId('camera-placeholder').textContent = 'Teks siap disalin.';
+    }
     showMessage();
   } catch (error) {
     if (current !== session) return;
     setPhase('failed');
-    showMessage(`Proyek belum bisa dipulihkan. ${error.message} Pilih Pindai ulang untuk memulai transfer baru.`, true);
+    showMessage(`Transfer belum bisa dipulihkan. ${error.message} Pilih Pindai ulang untuk memulai transfer baru.`, true);
   }
 }
 
@@ -300,6 +316,23 @@ byId('copy').addEventListener('click', async () => {
     missing.select();
     showMessage('Nomor bagian sudah dipilih. Gunakan fitur salin di perangkatmu.');
   }
+});
+
+byId('copy-all').addEventListener('click', async () => {
+  if (receivedText === undefined) return;
+  const current = session;
+  try {
+    await navigator.clipboard.writeText(receivedText);
+  } catch {
+    if (current !== session) return;
+    textResult.focus();
+    textResult.select();
+    if (!document.execCommand?.('copy')) {
+      showMessage('Semua teks sudah dipilih. Gunakan fitur salin di perangkatmu.');
+      return;
+    }
+  }
+  if (current === session) showMessage('Semua teks disalin.');
 });
 
 byId('zip').addEventListener('click', async (event) => {

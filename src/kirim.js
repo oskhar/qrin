@@ -1,6 +1,6 @@
 import wasmBinary from 'zxing-wasm/reader/zxing_reader.wasm';
 import { collectProject } from './source.js';
-import { encodeOpticalFrame, playbackOrder, prepareOpticalTransfer, QR_PROFILES } from './optical.js';
+import { encodeOpticalFrame, playbackOrder, prepareOpticalTransfer, prepareTextTransfer, QR_PROFILES } from './optical.js';
 import { createDecoder, decodeImage } from './qr-decoder.js';
 import { createMatrix, drawMatrix } from './qr-encoder.js';
 import { parseRanges } from './ranges.js';
@@ -11,6 +11,7 @@ import { byId, cameraError, count, describeDuration, describeSize, downloadBlob,
 const folderInput = byId('folder');
 const pick = byId('pick');
 const mode = byId('transfer-mode');
+const textInput = byId('text-input');
 const zip = byId('zip');
 const play = byId('play');
 const speed = byId('speed');
@@ -50,6 +51,13 @@ function setTransferControls(enabled) {
   ranges.disabled = !enabled;
   scanReplay.disabled = !enabled;
   byId('replay-button').disabled = !enabled;
+}
+
+function setSourceBusy(busy) {
+  pick.disabled = busy;
+  mode.disabled = busy;
+  profile.disabled = busy;
+  textInput.readOnly = busy;
 }
 
 function stopTimer() {
@@ -261,6 +269,19 @@ pick.addEventListener('click', () => {
   folderInput.click();
 });
 
+function setPreparedTransfer(prepared) {
+  const firstMatrix = createMatrix(encodeOpticalFrame(prepared, 0), undefined, QR_PROFILES[prepared.profile].correction);
+  qrVersion = (firstMatrix.size - 17) / 4;
+  transfer = prepared;
+  byId('size').textContent = describeSize(transfer.gzip.length);
+  byId('total').textContent = count(transfer.frameCount);
+  byId('summary').hidden = false;
+  updateSpeed();
+  setTransferControls(true);
+  setDisplayStatus('Siap. Buka penerima sebelum mulai tayang.');
+  showMessage();
+}
+
 async function prepareSelection() {
   clearTransfer();
   const includeAll = mode.value === 'full';
@@ -272,9 +293,7 @@ async function prepareSelection() {
     showMessage();
     return;
   }
-  pick.disabled = true;
-  mode.disabled = true;
-  profile.disabled = true;
+  setSourceBusy(true);
   setDisplayStatus('Menyiapkan data proyek.');
   showMessage('Membaca file dan menerapkan .gitignore.');
   try {
@@ -288,17 +307,7 @@ async function prepareSelection() {
     if (includeAll) zipProject = project;
     byId('file-count').textContent = count(project.files.length);
     byId('summary').hidden = false;
-    const selectedProfile = Number(profile.value);
-    const prepared = await prepareOpticalTransfer(project, selectedProfile);
-    const firstMatrix = createMatrix(encodeOpticalFrame(prepared, 0), undefined, QR_PROFILES[selectedProfile].correction);
-    qrVersion = (firstMatrix.size - 17) / 4;
-    transfer = prepared;
-    byId('size').textContent = describeSize(transfer.gzip.length);
-    byId('total').textContent = count(transfer.frameCount);
-    updateSpeed();
-    setTransferControls(true);
-    setDisplayStatus('Siap. Buka penerima sebelum mulai tayang.');
-    showMessage();
+    setPreparedTransfer(await prepareOpticalTransfer(project, Number(profile.value)));
   } catch (error) {
     if (zipProject) {
       setDisplayStatus(`QR tidak tersedia. ${error.message} Proyek bisa diunduh sebagai ZIP.`);
@@ -308,34 +317,61 @@ async function prepareSelection() {
       showMessage(error.message, true);
     }
   } finally {
-    pick.disabled = false;
-    mode.disabled = false;
-    profile.disabled = false;
+    setSourceBusy(false);
     zip.disabled = !zipProject;
   }
 }
 
+function resetTextTransfer() {
+  clearTransfer();
+  play.disabled = !textInput.value;
+  fullscreen.disabled = play.disabled;
+  setDisplayStatus('Tempel teks, lalu pilih Mulai tayang.');
+  showMessage();
+}
+
+async function preparePastedText() {
+  setSourceBusy(true);
+  play.disabled = true;
+  fullscreen.disabled = true;
+  setDisplayStatus('Menyiapkan QR dari teks.');
+  try {
+    setPreparedTransfer(await prepareTextTransfer(textInput.value, Number(profile.value)));
+  } catch (error) {
+    resetTextTransfer();
+    showMessage(error.message, true);
+  } finally {
+    setSourceBusy(false);
+  }
+}
+
+function updateSource() {
+  const pastedText = mode.value === 'paste';
+  byId('folder-source').hidden = pastedText;
+  byId('text-source').hidden = !pastedText;
+  byId('file-metric').hidden = pastedText;
+  if (pastedText) resetTextTransfer();
+  else void prepareSelection();
+}
+
 folderInput.addEventListener('change', () => {
   selection = Array.from(folderInput.files);
-  void prepareSelection();
+  if (mode.value !== 'paste') void prepareSelection();
 });
 
-mode.addEventListener('change', () => {
-  void prepareSelection();
-});
+mode.addEventListener('change', updateSource);
+textInput.addEventListener('input', resetTextTransfer);
 
 profile.addEventListener('change', () => {
   speed.value = QR_PROFILES[Number(profile.value)].speed;
   updateSpeed();
-  void prepareSelection();
+  updateSource();
 });
 
 zip.addEventListener('click', async () => {
   if (!zipProject) return;
   zip.disabled = true;
-  pick.disabled = true;
-  mode.disabled = true;
-  profile.disabled = true;
+  setSourceBusy(true);
   zip.textContent = 'Menyiapkan ZIP…';
   showMessage();
   try {
@@ -346,13 +382,12 @@ zip.addEventListener('click', async () => {
   } finally {
     zip.textContent = 'Unduh ZIP';
     zip.disabled = false;
-    pick.disabled = false;
-    mode.disabled = false;
-    profile.disabled = false;
+    setSourceBusy(false);
   }
 });
 
-play.addEventListener('click', () => {
+play.addEventListener('click', async () => {
+  if (!transfer && mode.value === 'paste') await preparePastedText();
   if (!transfer) return;
   if (running) {
     stopTimer();
@@ -399,3 +434,4 @@ fullscreen.addEventListener('click', async () => {
   }
 });
 new ResizeObserver(sizeCanvas).observe(stage);
+updateSource();

@@ -21,23 +21,18 @@ function getOpticalFormat(bytes) {
   return format && sameBytes(bytes.subarray(0, 4), format.magic) ? format : undefined;
 }
 
-function makeArchive(project) {
-  const { root, files } = validateProjectPaths(project);
-  const contents = files.map(({ blob, text }) => blob ?? new Blob([text]));
+function makeArchive(metadata, contents) {
   const totalSize = contents.reduce((size, file) => size + file.size, 0);
-  if (totalSize > PROJECT_FILE_LIMIT) throw new Error('Total ukuran file melebihi batas 100 MiB untuk transfer QR.');
-  const manifest = encodeUtf8(JSON.stringify({
-    root,
-    files: files.map(({ path }, index) => ({ path, size: contents[index].size })),
-  }));
-  if (manifest.length > JSON_LIMIT) throw new Error('Daftar nama dan ukuran file melebihi batas 16 MiB.');
+  if (totalSize > PROJECT_FILE_LIMIT) throw new Error('Isi transfer melebihi batas 100 MiB untuk transfer QR.');
+  const manifest = encodeUtf8(JSON.stringify(metadata));
+  if (manifest.length > JSON_LIMIT) throw new Error('Metadata transfer melebihi batas 16 MiB.');
   const header = new Uint8Array(4);
   new DataView(header.buffer).setUint32(0, manifest.length);
   return new Blob([header, manifest, ...contents]);
 }
 
 async function readArchive(archive) {
-  const invalid = 'Paket file proyek tidak valid.';
+  const invalid = 'Paket transfer tidak valid.';
   if (archive.size < 5) throw new Error(invalid);
   const header = await archive.slice(0, 4).arrayBuffer();
   const manifestLength = new DataView(header).getUint32(0);
@@ -46,7 +41,13 @@ async function readArchive(archive) {
     throw new Error(invalid);
   }
   const manifest = new Uint8Array(await archive.slice(4, offset).arrayBuffer());
-  const { root, files } = validateProjectPaths(JSON.parse(decodeUtf8(manifest)));
+  const metadata = JSON.parse(decodeUtf8(manifest));
+  if (metadata?.kind === 'text') {
+    const bytes = new Uint8Array(await archive.slice(offset).arrayBuffer());
+    if (!bytes.length) throw new Error(invalid);
+    return { text: decodeUtf8(bytes) };
+  }
+  const { root, files } = validateProjectPaths(metadata);
   const entries = files.map(({ path, size }) => {
     if (!Number.isSafeInteger(size) || size < 0 || size > archive.size - offset) throw new Error(invalid);
     const blob = archive.slice(offset, offset + size);
@@ -67,11 +68,22 @@ function layout(length, profile) {
   return { length, profile, partSize, total, groups, frameCount };
 }
 
-export async function prepareOpticalTransfer(project, profile) {
-  const archive = makeArchive(project);
+async function prepareArchiveTransfer(archive, profile) {
   const gzip = await compressProject(archive, v3);
   const format = archive.size <= v2.archiveLimit && gzip.length <= v2.gzipLimit ? v2 : v3;
   return { ...layout(gzip.length, profile), digest: await sha256(gzip), gzip, format };
+}
+
+export async function prepareOpticalTransfer(project, profile) {
+  const { root, files } = validateProjectPaths(project);
+  const contents = files.map(({ blob, text }) => blob ?? new Blob([text]));
+  const manifest = { root, files: files.map(({ path }, index) => ({ path, size: contents[index].size })) };
+  return prepareArchiveTransfer(makeArchive(manifest, contents), profile);
+}
+
+export async function prepareTextTransfer(text, profile) {
+  if (!text.length) throw new Error('Masukkan teks untuk menyiapkan QR.');
+  return prepareArchiveTransfer(makeArchive({ kind: 'text' }, [new Blob([text])]), profile);
 }
 
 export function playbackOrder({ groups, total, frameCount }) {

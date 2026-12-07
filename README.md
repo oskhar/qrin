@@ -11,10 +11,11 @@ QRin Lab adalah eksperimen browser untuk mengamati bagaimana kamera membaca QR y
 
 ## Mode pengiriman
 
-- **Teks saja** mengirim file teks UTF-8 melalui QR.
-- **Lengkap + unduh ZIP** menyertakan gambar dan file biner lain. Unduh proyek langsung dari [kr.html](kr.html), atau kirim via QR ke [tr.html](tr.html) lalu unduh di perangkat penerima. ZIP di pengirim tetap tersedia jika total isi file melebihi batas transfer QR sebesar 100 MiB.
+- **Tempel teks** menerima catatan atau log error langsung. Tempel teks di pengirim dan pilih **Mulai tayang**. Setelah dipindai, penerima menampilkan teks untuk dipilih sebagian atau disalin lewat **Salin semua**.
+- **Folder · File teks saja** mengirim file teks UTF-8 melalui QR.
+- **Folder · Lengkap + unduh ZIP** menyertakan gambar dan file biner lain. Unduh proyek langsung dari [kr.html](kr.html), atau kirim via QR ke [tr.html](tr.html) lalu unduh di perangkat penerima. ZIP di pengirim tetap tersedia jika total isi file melebihi batas transfer QR sebesar 100 MiB.
 
-Kedua mode menerapkan aturan `.gitignore` dan mempertahankan struktur folder proyek.
+Mode folder menerapkan aturan `.gitignore` dan mempertahankan struktur folder proyek.
 
 ## Transfer QR cepat
 

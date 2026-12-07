@@ -11,7 +11,7 @@ import {
   crc32, decodePart, decodeUtf8, encodePart, encodeUtf8, GZIP_LIMIT, HEADER_SIZE, JSON_LIMIT,
   PART_SIZE, prepareTransfer, PROJECT_FILE_LIMIT, Receiver, validateProject
 } from '../src/protocol.js';
-import { encodeOpticalFrame, playbackOrder, prepareOpticalTransfer, QR_PROFILES, TransferReceiver } from '../src/optical.js';
+import { encodeOpticalFrame, playbackOrder, prepareOpticalTransfer, prepareTextTransfer, QR_PROFILES, TransferReceiver } from '../src/optical.js';
 import { collectProject } from '../src/source.js';
 import { createMatrix, drawMatrix } from '../src/qr-encoder.js';
 import { createDecoder, decodeImage } from '../src/qr-decoder.js';
@@ -152,6 +152,21 @@ test('mode lengkap mempertahankan byte gambar di ZIP pengirim dan hasil pindai',
       await zip.close();
     }
   }
+});
+
+test('log yang ditempel dipulihkan sebagai teks dengan baris dan spasi asli', async () => {
+  const lines = Array.from({ length: 64 }, (_, index) => createHash('sha256').update(String(index)).digest('hex'));
+  const log = `  ERROR ⛔ <node>\r\n\tStack trace\n\n${lines.join('\n')}\n  `;
+  await assert.rejects(prepareTextTransfer('', 0), /Masukkan teks/);
+  const transfer = await prepareTextTransfer(log, 0);
+  assert.ok(transfer.total > 1);
+
+  const receiver = new TransferReceiver();
+  for (const index of playbackOrder(transfer).reverse()) {
+    if (index !== 0) receiver.add(encodeOpticalFrame(transfer, index));
+  }
+  assert.ok(receiver.complete);
+  assert.deepEqual(await receiver.restore(), { text: log });
 });
 
 test('file lengkap yang melebihi batas QR tetap bisa masuk ZIP lokal', async () => {

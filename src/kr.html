@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; media-src blob:; base-uri 'none'; form-action 'none'">
-  <title>QRin · Kirim proyek</title>
+  <title>QRin · Kirim teks dan file</title>
   <style><!-- STYLE --></style>
 </head>
 <body>
@@ -16,8 +16,8 @@
       <span class="mode">Pengirim · Lokal</span>
     </header>
     <div class="intro">
-      <h1>Kirim proyek</h1>
-      <p>Pilih folder proyekmu, lalu arahkan kamera perangkat penerima ke QR yang tampil di sini.</p>
+      <h1>Kirim teks dan file</h1>
+      <p>Tempel teks atau pilih folder, lalu arahkan kamera penerima ke QR yang tampil di sini.</p>
     </div>
     <div class="layout">
       <section class="panel display" aria-labelledby="display-title">
@@ -30,30 +30,36 @@
             <span class="finder" aria-hidden="true"></span>
             <p>QR muncul setelah transfer dimulai.</p>
           </div>
-          <canvas id="qr" aria-label="QR transfer proyek" hidden></canvas>
+          <canvas id="qr" aria-label="QR transfer" hidden></canvas>
         </div>
         <p id="display-status" class="panel-foot" role="status">Pilih folder untuk menyiapkan QR.</p>
       </section>
 
       <section class="panel controls" aria-labelledby="source-title">
-        <h2 id="source-title">Folder sumber</h2>
+        <h2 id="source-title">Sumber transfer</h2>
         <div class="source-box">
           <label for="transfer-mode">Mode pengiriman</label>
-          <select id="transfer-mode" aria-describedby="mode-help">
-            <option value="text">Teks saja</option>
-            <option value="full">Lengkap + unduh ZIP</option>
+          <select id="transfer-mode">
+            <option value="text">Folder · File teks saja</option>
+            <option value="full">Folder · Lengkap + unduh ZIP</option>
+            <option value="paste">Tempel teks</option>
           </select>
-          <p id="mode-help" class="muted small">Mode lengkap menyertakan gambar dan file biner lain.</p>
-          <p id="folder-name" class="folder-name">Belum ada folder</p>
-          <p class="muted small">Transfer QR mendukung total 100 MiB. Aturan <code>.gitignore</code> diperiksa otomatis.</p>
-          <input id="folder" type="file" aria-label="Pilih folder proyek" webkitdirectory multiple hidden>
-          <div class="button-row">
-            <button type="button" id="pick">Pilih folder proyek</button>
-            <button type="button" id="zip" disabled hidden>Unduh ZIP</button>
+          <div id="folder-source" class="settings">
+            <p id="folder-name" class="folder-name">Belum ada folder</p>
+            <p class="muted small">Transfer QR mendukung total 100 MiB. Aturan <code>.gitignore</code> diperiksa otomatis.</p>
+            <input id="folder" type="file" aria-label="Pilih folder proyek" webkitdirectory multiple hidden>
+            <div class="button-row">
+              <button type="button" id="pick">Pilih folder proyek</button>
+              <button type="button" id="zip" disabled hidden>Unduh ZIP</button>
+            </div>
+          </div>
+          <div id="text-source" class="settings" hidden>
+            <label for="text-input">Teks atau log error</label>
+            <textarea id="text-input" rows="8" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
           </div>
         </div>
         <dl id="summary" class="metrics" hidden>
-          <div><dt>File</dt><dd id="file-count">—</dd></div>
+          <div id="file-metric"><dt>File</dt><dd id="file-count">—</dd></div>
           <div><dt>Data gzip</dt><dd id="size">—</dd></div>
           <div><dt>QR per putaran</dt><dd id="total">—</dd></div>
           <div><dt>Satu putaran</dt><dd id="duration">—</dd></div>

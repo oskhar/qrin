@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; media-src blob:; img-src blob: data:; base-uri 'none'; form-action 'none'">
-  <title>QRin · Terima proyek</title>
+  <title>QRin · Terima teks dan file</title>
   <style><!-- STYLE --></style>
 </head>
 <body>
@@ -16,8 +16,8 @@
       <span class="mode">Penerima</span>
     </header>
     <div class="intro">
-      <h1>Terima proyek</h1>
-      <p>Arahkan kamera ke QR yang berputar. Setelah semua bagian terbaca, simpan proyek dengan struktur folder aslinya.</p>
+      <h1>Terima teks dan file</h1>
+      <p>Arahkan kamera ke QR yang tampil, lalu salin teks atau simpan file hasil pemindaian.</p>
     </div>
     <div class="layout">
       <section class="panel display" aria-labelledby="camera-title">
@@ -59,6 +59,13 @@
           <div class="replay-request" id="replay-request" hidden>
             <canvas id="replay-qr" role="img" aria-label="QR daftar bagian yang masih kurang" hidden></canvas>
             <p id="replay-request-help" class="muted small" aria-live="polite"></p>
+          </div>
+        </div>
+        <div class="export" id="text-export" hidden>
+          <label for="text-result">Teks yang diterima</label>
+          <textarea id="text-result" readonly rows="8" spellcheck="false"></textarea>
+          <div class="button-row">
+            <button class="primary" id="copy-all" type="button">Salin semua</button>
           </div>
         </div>
         <div class="export" id="export" hidden>
