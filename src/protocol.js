@@ -17,7 +17,10 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
 
 export const encodeUtf8 = (text) => encoder.encode(text);
 export const decodeUtf8 = (bytes) => decoder.decode(bytes);
-export const isGitMetadata = (name) => name.toLowerCase() === '.git';
+export const isGitMetadata = (name) => {
+  const lower = name.toLowerCase();
+  return lower === '.git' || lower === '.gitlab' || lower === '.gitlab-ci.yml';
+};
 
 export function validateName(name) {
   if (typeof name !== 'string' || !name || name === '.' || name === '..' ||
