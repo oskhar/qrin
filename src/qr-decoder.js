@@ -9,7 +9,7 @@ export function decodeImage(image) {
 export async function createDecoder(wasmBinary) {
   await prepareZXingModule({ overrides: { wasmBinary }, fireImmediately: true });
   const options = {
-    formats: ['QRCode'], maxNumberOfSymbols: 1, tryInvert: false, tryDownscale: false, textMode: 'Hex',
+    formats: ['QRCode'], maxNumberOfSymbols: 1, tryInvert: true, tryDownscale: true, textMode: 'Hex',
   };
   return async (image) => (await readBarcodes(image, options))[0]?.bytes ?? null;
 }

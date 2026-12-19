@@ -30,4 +30,4 @@ createServer(async (request, response) => {
     console.error(error.message);
     response.writeHead(503).end('Halaman penerima belum tersedia.');
   }
-}).listen(port, '127.0.0.1');
+}).listen(port, '0.0.0.0');

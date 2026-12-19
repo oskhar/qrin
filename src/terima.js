@@ -154,8 +154,17 @@ async function startCamera() {
       audio: false,
       video: {
         facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 },
+        advanced: [{ focusMode: 'continuous' }],
       },
     });
+    // Coba aktifkan zoom kamera bila didukung untuk memperbesar area QR.
+    for (const track of selected.getVideoTracks()) {
+      const caps = track.getCapabilities?.();
+      if (caps?.zoom) {
+        const zoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, 2));
+        try { await track.applyConstraints({ advanced: [{ zoom }] }); } catch {}
+      }
+    }
     if (current !== session) {
       selected.getTracks().forEach((track) => track.stop());
       return;
@@ -202,10 +211,12 @@ function scanFrames(current, decode) {
       try {
         const { videoWidth, videoHeight } = video;
         const fullFrame = misses >= 8 && misses % 3 === 2;
+        const zoomed = !fullFrame && misses >= 3 && misses % 2 === 0;
         const side = Math.min(videoWidth, videoHeight);
-        const sourceWidth = fullFrame ? videoWidth : side;
-        const sourceHeight = fullFrame ? videoHeight : side;
-        const scale = Math.min(1, (fullFrame ? 1440 : 1000) / Math.max(sourceWidth, sourceHeight));
+        const baseSide = zoomed ? Math.round(side * 0.55) : side;
+        const sourceWidth = fullFrame ? videoWidth : baseSide;
+        const sourceHeight = fullFrame ? videoHeight : baseSide;
+        const scale = Math.min(1, (fullFrame ? 1440 : (zoomed ? 1400 : 1000)) / Math.max(sourceWidth, sourceHeight));
         const width = Math.round(sourceWidth * scale);
         const height = Math.round(sourceHeight * scale);
         if (capture.width !== width || capture.height !== height) {
