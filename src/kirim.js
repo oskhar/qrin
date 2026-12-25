@@ -1,5 +1,5 @@
 import wasmBinary from 'zxing-wasm/reader/zxing_reader.wasm';
-import { collectProject } from './source.js';
+import { collectProject, replaceUnreadable } from './source.js';
 import { encodeOpticalFrame, playbackOrder, prepareOpticalTransfer, prepareTextTransfer, QR_PROFILES } from './optical.js';
 import { createDecoder, decodeImage } from './qr-decoder.js';
 import { createMatrix, drawMatrix } from './qr-encoder.js';
@@ -28,6 +28,23 @@ const canvas = byId('qr');
 const fullscreen = byId('fullscreen');
 
 let selection = [];
+let unreadable;
+const repair = byId('repair');
+const replacement = byId('replacement');
+repair.addEventListener('click', () => {
+  replacement.value = '';
+  replacement.click();
+});
+replacement.addEventListener('change', () => {
+  const copy = replacement.files[0];
+  if (!copy || !unreadable) return;
+  try {
+    selection = replaceUnreadable(selection, unreadable, copy);
+    void prepareSelection();
+  } catch (error) {
+    showMessage(error.message, true);
+  }
+});
 let zipProject;
 let transfer;
 let playback;
@@ -286,6 +303,8 @@ function setPreparedTransfer(prepared) {
 }
 
 async function prepareSelection() {
+  unreadable = null;
+  repair.hidden = true;
   clearTransfer();
   const includeAll = mode.value === 'full';
   zip.hidden = !includeAll;
@@ -314,7 +333,12 @@ async function prepareSelection() {
     setPreparedTransfer(await prepareOpticalTransfer(project, Number(profile.value)));
   } catch (error) {
     console.error('[KR] Siapkan folder gagal', error);
-    if (zipProject) {
+    if (error.unreadable) {
+      unreadable = error.unreadable;
+      repair.hidden = false;
+      setDisplayStatus('Salin file ke folder pendek tanpa mengubah namanya, lalu pilih salinannya.');
+      showMessage(error.message, true);
+    } else if (zipProject) {
       setDisplayStatus(`QR tidak tersedia. ${error.message} Proyek bisa diunduh sebagai ZIP.`);
       showMessage();
     } else {
@@ -356,7 +380,7 @@ function updateSource() {
   byId('folder-source').hidden = pastedText;
   byId('text-source').hidden = !pastedText;
   byId('file-metric').hidden = pastedText;
-  if (pastedText) resetTextTransfer();
+  if (pastedText) { repair.hidden = true; resetTextTransfer(); }
   else void prepareSelection();
 }
 

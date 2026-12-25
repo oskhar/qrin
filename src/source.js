@@ -44,9 +44,11 @@ function reportRead(file, method, error) {
     error.errors?.some(cause => cause.name === 'NotFoundError');
   if (missing) {
     const root = details.path.split('/')[0];
-    return new Error(`Browser tidak menemukan file saat dibaca. Pastikan file masih ada dan tersedia offline. ` +
+    const failure = new Error(`Browser tidak menemukan file saat dibaca. Pastikan file masih ada dan tersedia offline. ` +
       `Di Windows, path lengkap mungkin terlalu panjang. Coba salin proyek ke C:\\${root} lalu pilih ulang folder itu. ` +
       `Path relatif (${details.path.length} karakter): ${details.path} (NotFoundError).`, { cause: error });
+    failure.unreadable = file;
+    return failure;
   }
   return new Error(`Gagal membaca ${details.path} (${error.name}: ${error.message}). Periksa izin dan pilih ulang folder. Lihat Console untuk detail.`, { cause: error });
 }
@@ -216,4 +218,18 @@ export async function collectProject(selection, { includeAll = false } = {}) {
   if (!files.length) return { project: null, skipped };
   files.sort((left, right) => left.path < right.path ? -1 : Number(left.path > right.path));
   return { project: { root, files }, skipped };
+}
+
+
+// A fresh file selection can point to a readable copy outside the long project path.
+export function replaceUnreadable(selection, original, copy) {
+  const path = original.webkitRelativePath;
+  const name = path.split('/').pop();
+  if (copy.name !== name || !selection.includes(original)) {
+    throw new Error(`Pilih file bernama ${name} untuk menggantikan ${path}.`);
+  }
+  if (original.size && copy.size !== original.size) throw new Error('Ukuran salinan berbeda.');
+  const replacement = copy.slice(0, copy.size, copy.type);
+  Object.assign(replacement, { webkitRelativePath: path, lastModified: copy.lastModified });
+  return selection.map(file => file === original ? replacement : file);
 }

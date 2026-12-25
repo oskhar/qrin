@@ -12,7 +12,7 @@ import {
   PART_SIZE, prepareTransfer, PROJECT_FILE_LIMIT, Receiver, validateProject
 } from '../src/protocol.js';
 import { encodeOpticalFrame, playbackOrder, prepareOpticalTransfer, prepareTextTransfer, QR_PROFILES, TransferReceiver } from '../src/optical.js';
-import { collectProject } from '../src/source.js';
+import { collectProject, replaceUnreadable } from '../src/source.js';
 import { createMatrix, drawMatrix } from '../src/qr-encoder.js';
 import { createDecoder, decodeImage } from '../src/qr-decoder.js';
 import { createZip, saveProject } from '../src/export.js';
@@ -411,8 +411,23 @@ test('KR membedakan file kosong dari file yang tidak ditemukan saat dibaca', asy
     await assert.rejects(collectProject([input], { includeAll }), error => {
       assert.ok(error.message.includes('C:\\proyek'));
       assert.ok(error.message.includes(input.webkitRelativePath));
+      assert.equal(error.unreadable, input);
       assert.equal(error.cause.errors[0].name, 'NotFoundError');
       return true;
     });
+  }
+});
+
+test('pemulihan file nol byte mempertahankan path asli dan isi salinan', async () => {
+  const path = 'src/' + 'folder/'.repeat(32) + 'Service.java';
+  const original = file(path, '');
+  const copy = Object.assign(new Blob(['class Service {}']), { name: 'Service.java' });
+  assert.throws(() => replaceUnreadable([original], original, { name: 'Other.java' }));
+  const selection = replaceUnreadable([original], original, copy);
+  for (const includeAll of [false, true]) {
+    const { project } = await collectProject(selection, { includeAll });
+    assert.equal(project.files[0].path, path);
+    const entry = project.files[0];
+    assert.equal(includeAll ? await entry.blob.text() : entry.text, 'class Service {}');
   }
 });
