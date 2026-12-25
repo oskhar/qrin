@@ -398,3 +398,21 @@ test('KR mencoba stream dan melaporkan path serta penyebab jika kedua metode gag
   assert.equal(log.mock.callCount(), 2);
   assert.equal(JSON.parse(log.mock.calls[0].arguments[1]).path, input.webkitRelativePath);
 });
+
+test('KR membedakan file kosong dari file yang tidak ditemukan saat dibaca', async t => {
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(console, 'error', () => {});
+  const input = file('src/Service.java', '');
+  const { project } = await collectProject([input]);
+  assert.equal(project.files[0].text, '');
+  input.arrayBuffer = async () => { throw new DOMException('missing', 'NotFoundError'); };
+  input.stream = () => { throw new TypeError('Failed to fetch'); };
+  for (const includeAll of [false, true]) {
+    await assert.rejects(collectProject([input], { includeAll }), error => {
+      assert.ok(error.message.includes('C:\\proyek'));
+      assert.ok(error.message.includes(input.webkitRelativePath));
+      assert.equal(error.cause.errors[0].name, 'NotFoundError');
+      return true;
+    });
+  }
+});

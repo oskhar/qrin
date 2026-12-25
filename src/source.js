@@ -40,6 +40,14 @@ function reportRead(file, method, error) {
     message: error.message, stack: error.stack, browser: globalThis.navigator?.userAgent
   };
   console.error('[KR] Gagal membaca file', JSON.stringify(details), error);
+  const missing = error.name === 'NotFoundError' ||
+    error.errors?.some(cause => cause.name === 'NotFoundError');
+  if (missing) {
+    const root = details.path.split('/')[0];
+    return new Error(`Browser tidak menemukan file saat dibaca. Pastikan file masih ada dan tersedia offline. ` +
+      `Di Windows, path lengkap mungkin terlalu panjang. Coba salin proyek ke C:\\${root} lalu pilih ulang folder itu. ` +
+      `Path relatif (${details.path.length} karakter): ${details.path} (NotFoundError).`, { cause: error });
+  }
   return new Error(`Gagal membaca ${details.path} (${error.name}: ${error.message}). Periksa izin dan pilih ulang folder. Lihat Console untuk detail.`, { cause: error });
 }
 
