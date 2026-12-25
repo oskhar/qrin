@@ -364,3 +364,37 @@ test('ekspor folder memakai path apa adanya dan menolak root yang sudah ada', as
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('interface Java UTF-8, Windows-1252 dan UTF-16 tetap identik setelah transfer', async () => {
+  const source = '// café\r\npublic interface Service {}';
+  const originals = [encodeUtf8(source), Buffer.from(source, 'latin1'), Buffer.from(source, 'utf16le')];
+  const { project, skipped } = await collectProject([
+    ...originals.map((bytes, i) => file(`soa/${i}/Service.java`, bytes)),
+    file('binary.java', Uint8Array.of(0, 0, 0))
+  ]);
+  assert.equal(skipped.binary, 1);
+  const transfer = await prepareOpticalTransfer(project, 0);
+  const receiver = new TransferReceiver();
+  for (const index of playbackOrder(transfer)) receiver.add(encodeOpticalFrame(transfer, index));
+  const restored = await receiver.restore();
+  assert.equal(restored.files.length, originals.length);
+  for (const [i, entry] of restored.files.entries()) {
+    assert.deepEqual(new Uint8Array(await entry.blob.arrayBuffer()), new Uint8Array(originals[i]));
+  }
+});
+
+test('KR mencoba stream dan melaporkan path serta penyebab jika kedua metode gagal', async t => {
+  const input = file('soa/Api.java', 'interface Api {}');
+  input.arrayBuffer = async () => { throw new DOMException('locked', 'NotReadableError'); };
+  input.stream = () => new Blob(['interface Api {}']).stream();
+  t.mock.method(console, 'warn', () => {});
+  const log = t.mock.method(console, 'error', () => {});
+  const { project } = await collectProject([input]);
+  assert.equal(project.files[0].text, 'interface Api {}');
+  input.stream = () => { throw new Error('stream failed'); };
+  for (const includeAll of [false, true]) {
+    await assert.rejects(collectProject([input], { includeAll }), /soa\/Api.java.*NotReadableError.*stream failed/);
+  }
+  assert.equal(log.mock.callCount(), 2);
+  assert.equal(JSON.parse(log.mock.calls[0].arguments[1]).path, input.webkitRelativePath);
+});

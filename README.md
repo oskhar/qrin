@@ -12,10 +12,12 @@ QRin Lab adalah eksperimen browser untuk mengamati bagaimana kamera membaca QR y
 ## Mode pengiriman
 
 - **Tempel teks** menerima catatan atau log error langsung. Tempel teks di pengirim dan pilih **Mulai tayang**. Setelah dipindai, penerima menampilkan teks untuk dipilih sebagian atau disalin lewat **Salin semua**.
-- **Folder · File teks saja** mengirim file teks UTF-8 melalui QR.
+- **Folder · File teks saja** mengirim file teks UTF-8 melalui QR. Untuk sumber .java, KR juga mengenali UTF-16 dan encoding lama seperti Windows-1252 serta mempertahankan byte asli.
 - **Folder · Lengkap + unduh ZIP** menyertakan gambar dan file biner lain. Unduh proyek langsung dari [kr.html](kr.html), atau kirim via QR ke [tr.html](tr.html) lalu unduh di perangkat penerima. ZIP di pengirim tetap tersedia jika total isi file melebihi batas transfer QR sebesar 100 MiB.
 
 Mode folder menerapkan aturan `.gitignore` dan mempertahankan struktur folder proyek.
+
+Jika file hilang, buka DevTools → Console, pilih ulang folder, lalu filter dengan `[KR]`. Periksa juga nama folder induk yang dilewati karena .gitignore. Untuk laporan issue, salin pesan terkait termasuk penyebab dan stack jika ada. Samarkan nama proyek dan jalur sensitif sebelum membagikannya.
 
 ## Transfer QR cepat
 

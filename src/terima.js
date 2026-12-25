@@ -15,7 +15,6 @@ const replayRequest = byId('replay-request');
 const replayQr = byId('replay-qr');
 const save = byId('save');
 const textResult = byId('text-result');
-const guide = byId('guide');
 const capture = document.createElement('canvas');
 const context = capture.getContext('2d', { willReadFrequently: true });
 const supportsFolderWriting = typeof window.showDirectoryPicker === 'function';
@@ -61,7 +60,6 @@ function stopCamera() {
   video.pause();
   video.srcObject = null;
   video.hidden = true;
-  guide.hidden = true;
   byId('placeholder').hidden = false;
 }
 
@@ -130,14 +128,6 @@ function resetTransfer() {
   showMessage();
 }
 
-function resizeGuide() {
-  if (!video.videoWidth || !video.videoHeight) return;
-  const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
-  guide.style.width = `${0.9 * scale * Math.min(video.videoWidth, video.videoHeight)}px`;
-}
-
-video.addEventListener('resize', resizeGuide);
-new ResizeObserver(resizeGuide).observe(video);
 
 async function startCamera() {
   if (!navigator.mediaDevices?.getUserMedia) {
@@ -174,8 +164,6 @@ async function startCamera() {
     await video.play();
     if (current !== session) return;
     video.hidden = false;
-    guide.hidden = false;
-    resizeGuide();
     byId('placeholder').hidden = true;
     setPhase('scanning');
     for (const track of stream.getVideoTracks()) {
@@ -197,7 +185,6 @@ async function startCamera() {
 
 function scanFrames(current, decode) {
   let lastVideoTime = -1;
-  let misses = 0;
 
   function schedule() {
     if (supportsVideoFrames) frame = video.requestVideoFrameCallback(next);
@@ -210,29 +197,23 @@ function scanFrames(current, decode) {
       lastVideoTime = video.currentTime;
       try {
         const { videoWidth, videoHeight } = video;
-        const fullFrame = misses >= 8 && misses % 3 === 2;
-        const zoomed = !fullFrame && misses >= 3 && misses % 2 === 0;
+        // Match the centered square shown by object-fit: cover.
         const side = Math.min(videoWidth, videoHeight);
-        const baseSide = zoomed ? Math.round(side * 0.55) : side;
-        const sourceWidth = fullFrame ? videoWidth : baseSide;
-        const sourceHeight = fullFrame ? videoHeight : baseSide;
-        const scale = Math.min(1, (fullFrame ? 1440 : (zoomed ? 1400 : 1000)) / Math.max(sourceWidth, sourceHeight));
-        const width = Math.round(sourceWidth * scale);
-        const height = Math.round(sourceHeight * scale);
+        const width = Math.min(side, 1440);
+        const height = width;
         if (capture.width !== width || capture.height !== height) {
           capture.width = width;
           capture.height = height;
         }
-        const x = (videoWidth - sourceWidth) / 2;
-        const y = (videoHeight - sourceHeight) / 2;
-        context.drawImage(video, x, y, sourceWidth, sourceHeight, 0, 0, width, height);
+        const x = (videoWidth - side) / 2;
+        const y = (videoHeight - side) / 2;
+        context.drawImage(video, x, y, side, side, 0, 0, width, height);
         const bytes = await decode(context.getImageData(0, 0, width, height));
         if (current !== session || phase !== 'scanning') return;
         if (bytes) {
           const before = receiver.count;
           const previousTotal = receiver.total;
           const result = receiver.add(bytes);
-          misses = result === 'invalid' ? misses + 1 : 0;
           if (receiver.count !== before || receiver.total !== previousTotal || result === 'conflict') {
             updateProgress();
             showMessage(result === 'conflict' ? 'Dua QR berbeda memakai nomor bagian yang sama. Bagian itu akan dipindai ulang.' : '');
@@ -241,8 +222,6 @@ function scanFrames(current, decode) {
             void verifyTransfer(current);
             return;
           }
-        } else {
-          misses++;
         }
       } catch (error) {
         if (current !== session || phase !== 'scanning') return;

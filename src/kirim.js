@@ -126,11 +126,13 @@ function scanReplayFrame(current, decode) {
             }
             showMessage('Arahkan kamera ke QR daftar bagian yang ditampilkan penerima.');
           } catch (error) {
+            console.error('[KR] Daftar tayang ulang gagal', error);
             showMessage(error.message, true);
           }
         }
       }
     } catch (error) {
+      console.error('[KR] Pindai QR gagal', error);
       if (replayScan !== current) return;
       stopReplayScan();
       showMessage(`Pemindaian gagal. ${error.message}`, true);
@@ -177,6 +179,7 @@ async function startReplayScan() {
     showMessage('Arahkan kamera ke QR daftar bagian yang ditampilkan penerima.');
     scanReplayFrame(current, decode);
   } catch (error) {
+    console.error('[KR] Buka kamera gagal', error);
     if (replayScan !== current) return;
     stopReplayScan();
     showMessage(cameraError(error, replayScanLabel), true);
@@ -202,7 +205,7 @@ function updateSkipped(skipped) {
   const reasons = [
     [skipped.ignored, 'aturan .gitignore'],
     [skipped.git, 'metadata .git'],
-    [skipped.binary, 'nonteks'],
+    [skipped.binary, 'nonteks atau encoding tidak didukung'],
     [skipped.symlink, 'symlink']
   ].filter(([amount]) => amount > 0);
   const text = reasons.length
@@ -299,6 +302,7 @@ async function prepareSelection() {
   try {
     const { project, skipped } = await collectProject(selection, { includeAll });
     updateSkipped(skipped);
+    console.info('[KR] Hasil pemilihan folder', { selectedRoot, includeAll, selected: selection.length, included: project?.files.length ?? 0, skipped });
     if (!project) {
       throw new Error(includeAll
         ? 'Folder ini tidak memiliki file yang lolos filter.'
@@ -309,6 +313,7 @@ async function prepareSelection() {
     byId('summary').hidden = false;
     setPreparedTransfer(await prepareOpticalTransfer(project, Number(profile.value)));
   } catch (error) {
+    console.error('[KR] Siapkan folder gagal', error);
     if (zipProject) {
       setDisplayStatus(`QR tidak tersedia. ${error.message} Proyek bisa diunduh sebagai ZIP.`);
       showMessage();
@@ -338,6 +343,7 @@ async function preparePastedText() {
   try {
     setPreparedTransfer(await prepareTextTransfer(textInput.value, Number(profile.value)));
   } catch (error) {
+    console.error('[KR] Siapkan teks gagal', error);
     resetTextTransfer();
     showMessage(error.message, true);
   } finally {
@@ -378,6 +384,7 @@ zip.addEventListener('click', async () => {
     const blob = await createZip(zipProject);
     downloadBlob(blob, `${zipProject.root}.zip`);
   } catch (error) {
+    console.error('[KR] Unduh ZIP gagal', error);
     showMessage(`Gagal membuat ZIP. ${error.message}`, true);
   } finally {
     zip.textContent = 'Unduh ZIP';
@@ -416,6 +423,7 @@ byId('replay').addEventListener('submit', (event) => {
     showMessage();
     startPlayback();
   } catch (error) {
+    console.error('[KR] Tayang ulang gagal', error);
     showMessage(error.message, true);
   }
 });
@@ -430,6 +438,7 @@ fullscreen.addEventListener('click', async () => {
     await stage.requestFullscreen();
     if (!running) play.click();
   } catch (error) {
+    console.error('[KR] Layar penuh gagal', error);
     showMessage(`Gagal membuka layar penuh. ${error.message}`, true);
   }
 });

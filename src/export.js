@@ -17,7 +17,11 @@ export async function createZip(project) {
     const name = `${project.root}/${file.path}`;
     if (encodeUtf8(name).length > 65535) throw new Error(`Path terlalu panjang untuk ZIP. ${name}`);
     const reader = file.blob ? new BlobReader(file.blob) : new Uint8ArrayReader(fileBytes(file));
-    await writer.add(name, reader);
+    try {
+      await writer.add(name, reader);
+    } catch (error) {
+      throw new Error(`ZIP gagal untuk ${name} (${file.blob?.size ?? reader.size} byte). ${error.name}: ${error.message}`, { cause: error });
+    }
   }
   return writer.close();
 }

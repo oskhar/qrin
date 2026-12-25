@@ -33,18 +33,56 @@ function scopedRules(bytes, directoryPath) {
   });
 }
 
-async function readFile(file, path) {
+function reportRead(file, method, error) {
+  const details = {
+    path: file.webkitRelativePath, size: file.size, type: file.type,
+    lastModified: file.lastModified, method, name: error.name,
+    message: error.message, stack: error.stack, browser: globalThis.navigator?.userAgent
+  };
+  console.error('[KR] Gagal membaca file', JSON.stringify(details), error);
+  return new Error(`Gagal membaca ${details.path} (${error.name}: ${error.message}). Periksa izin dan pilih ulang folder. Lihat Console untuk detail.`, { cause: error });
+}
+
+async function readFile(file) {
   try {
-    return new Uint8Array(await file.arrayBuffer());
-  } catch {
-    throw new Error(`Gagal membaca ${path}. Pilih ulang folder dan coba lagi.`);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length !== file.size) throw new Error(`Hanya terbaca ${bytes.length} byte`);
+    return bytes;
+  } catch (error) {
+    console.warn('[KR] arrayBuffer gagal, mencoba stream', file.webkitRelativePath, error);
+    try {
+      const bytes = new Uint8Array(await new Response(file.stream()).arrayBuffer());
+      if (bytes.length !== file.size) throw new Error(`Hanya terbaca ${bytes.length} byte`);
+      return bytes;
+    } catch (cause) {
+      throw reportRead(file, 'stream', new AggregateError([error, cause],
+        `arrayBuffer: ${error.name}: ${error.message}, stream: ${cause.name}: ${cause.message}`));
+    }
   }
 }
 
-async function isLargeFileText(file, path) {
-  const reader = file.stream().getReader();
+// Keep legacy Java sources byte-for-byte. For NUL-containing input require
+// a UTF-16 BOM or the alternating zero bytes of ASCII Java syntax.
+function isJavaSource(bytes) {
+  if (!bytes.includes(0)) return !bytes.some(b => b < 32 && ![9, 10, 12, 13].includes(b));
+  if (bytes.length % 2) return false;
+  const bom = bytes[0] === 255 && bytes[1] === 254 || bytes[0] === 254 && bytes[1] === 255;
+  for (const encoding of ['utf-16le', 'utf-16be']) {
+    try {
+      const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+      if (!/[\x00-\x08\x0b\x0e-\x1f]/.test(text) && (bom || /[a-zA-Z]{2}/.test(text))) return true;
+    } catch {
+      // Try the other byte order.
+    }
+  }
+  return false;
+}
+
+async function isLargeFileText(file) {
+  let reader;
   const decoder = new TextDecoder('utf-8', { fatal: true });
   try {
+    reader = file.stream().getReader();
     for (;;) {
       const { value, done } = await reader.read();
       if (value?.includes(0)) return false;
@@ -55,11 +93,11 @@ async function isLargeFileText(file, path) {
       }
       if (done) return true;
     }
-  } catch {
-    throw new Error(`Gagal membaca ${path}. Pilih ulang folder dan coba lagi.`);
+  } catch (error) {
+    throw reportRead(file, 'stream', error);
   } finally {
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
+    await reader?.cancel().catch(() => {});
+    reader?.releaseLock();
   }
 }
 
@@ -77,10 +115,12 @@ export async function collectProject(selection, { includeAll = false } = {}) {
     }
     root = name;
     if (segments.some(isGitMetadata)) {
+      if (/\.java$/i.test(file.webkitRelativePath)) console.info('[KR] Metadata Git', file.webkitRelativePath);
       skipped.git++;
       continue;
     }
     if (file.type === 'inode/symlink') {
+      console.info('[KR] Symlink dilewati', file.webkitRelativePath);
       skipped.symlink++;
       continue;
     }
@@ -96,31 +136,39 @@ export async function collectProject(selection, { includeAll = false } = {}) {
   }
 
   let textSize = 0;
+  let snapshotSize = 0;
   async function visit(node, prefix, rules) {
     const ignoreFile = node.files.get('.gitignore');
     if (ignoreFile) {
-      const bytes = await readFile(ignoreFile, `${prefix}.gitignore`);
+      const bytes = await readFile(ignoreFile);
       rules = ignore({ ignorecase: false }).add(rules).add(scopedRules(bytes, prefix));
     }
     for (const [name, file] of node.files) {
       const path = prefix + name;
       if (rules.ignores(byteString(encodeUtf8(path)))) {
+        console.info('[KR] Dilewati oleh .gitignore', root + '/' + path);
         skipped.ignored++;
         continue;
       }
       validateName(name);
       if (includeAll) {
-        files.push({ path, blob: file });
+        // Keep large ZIP-only projects streaming, but identify read failures
+        // before the QR compressor combines the individual files.
+        snapshotSize += file.size;
+        const blob = snapshotSize <= PROJECT_FILE_LIMIT ? new Blob([await readFile(file)]) : file;
+        files.push({ path, blob });
         continue;
       }
       let entry = { path, blob: file };
-      if (file.size > JSON_LIMIT) {
-        if (!await isLargeFileText(file, path)) {
+      const java = /\.java$/i.test(name);
+      if (file.size > JSON_LIMIT && (!java || file.size > PROJECT_FILE_LIMIT)) {
+        if (!await isLargeFileText(file)) {
+          console.warn('[KR] File besar dilewati (NUL atau UTF-8 tidak valid)', file.webkitRelativePath, file.size);
           skipped.binary++;
           continue;
         }
       } else {
-        const bytes = await readFile(file, path);
+        const bytes = await readFile(file);
         let text;
         try {
           if (!bytes.includes(0)) text = decodeUtf8(bytes);
@@ -128,10 +176,18 @@ export async function collectProject(selection, { includeAll = false } = {}) {
           // File yang gagal didekode diperlakukan sebagai data nonteks.
         }
         if (text === undefined) {
-          skipped.binary++;
-          continue;
+          if (java && isJavaSource(bytes)) {
+            console.info('[KR] Java non-UTF-8 dikirim dengan byte asli', file.webkitRelativePath, file.size);
+            entry = { path, blob: new Blob([bytes]) };
+          } else {
+            console.warn('[KR] Dilewati dalam mode teks', file.webkitRelativePath, file.size,
+              bytes.includes(0) ? 'Mengandung byte NUL' : 'UTF-8 tidak valid');
+            skipped.binary++;
+            continue;
+          }
+        } else {
+          entry = { path, text };
         }
-        entry = { path, text };
       }
       textSize += file.size;
       if (textSize > PROJECT_FILE_LIMIT) throw new Error('Total ukuran file melebihi batas 100 MiB untuk transfer QR.');
@@ -140,6 +196,7 @@ export async function collectProject(selection, { includeAll = false } = {}) {
     for (const [name, child] of node.directories) {
       const path = `${prefix}${name}/`;
       if (rules.ignores(byteString(encodeUtf8(path)))) {
+        console.info('[KR] Dilewati oleh .gitignore', root + '/' + path);
         skipped.ignored += child.fileCount;
         continue;
       }
